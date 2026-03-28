@@ -7,13 +7,17 @@
   --tab-active: rgba(255, 255, 255, 0.9);
   --tab-inactive: rgba(255, 255, 255, 0.4);
   --git-hash-color: #60a5fa;
-  --diff-add: #22c55e;
-  --diff-del: #ef4444;
+  --diff-add-fg: #4ade80;
+  --diff-del-fg: #f87171;
   --diff-add-bg: rgba(34, 197, 94, 0.1);
   --diff-del-bg: rgba(239, 68, 68, 0.1);
-  --diff-hunk: #60a5fa;
+  --diff-hunk-bg: rgba(96, 165, 250, 0.08);
+  --diff-hunk-fg: rgba(96, 165, 250, 0.7);
+  --diff-line-num: rgba(255, 255, 255, 0.2);
+  --diff-border: rgba(255, 255, 255, 0.06);
   --selected-bg: rgba(96, 165, 250, 0.15);
   --selected-border: #60a5fa;
+  --card-bg: rgba(255, 255, 255, 0.03);
 }
 
 @media (prefers-color-scheme: light) {
@@ -24,21 +28,21 @@
     --tab-active: rgba(0, 0, 0, 0.85);
     --tab-inactive: rgba(0, 0, 0, 0.4);
     --git-hash-color: #2563eb;
-    --diff-add: #16a34a;
-    --diff-del: #dc2626;
+    --diff-add-fg: #16a34a;
+    --diff-del-fg: #dc2626;
     --diff-add-bg: rgba(22, 163, 74, 0.08);
     --diff-del-bg: rgba(220, 38, 38, 0.08);
-    --diff-hunk: #2563eb;
+    --diff-hunk-bg: rgba(37, 99, 235, 0.06);
+    --diff-hunk-fg: rgba(37, 99, 235, 0.6);
+    --diff-line-num: rgba(0, 0, 0, 0.2);
+    --diff-border: rgba(0, 0, 0, 0.06);
     --selected-bg: rgba(37, 99, 235, 0.1);
     --selected-border: #2563eb;
+    --card-bg: rgba(0, 0, 0, 0.02);
   }
 }
 
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
+* { margin: 0; padding: 0; box-sizing: border-box; }
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -59,7 +63,6 @@ body {
 
 .tab-bar {
   display: flex;
-  gap: 0;
   padding: 6px 8px 0;
   border-bottom: 1px solid var(--tab-border);
   flex-shrink: 0;
@@ -82,17 +85,12 @@ body {
   -webkit-app-region: no-drag;
 }
 
-.tab-button:hover {
-  color: var(--tab-active);
-}
-
-.tab-button.active {
-  color: var(--tab-active);
-  border-bottom-color: var(--tab-active);
-}
+.tab-button:hover { color: var(--tab-active); }
+.tab-button.active { color: var(--tab-active); border-bottom-color: var(--tab-active); }
 
 .tab-content {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 4px 0;
 }
@@ -109,87 +107,26 @@ body {
   transition: background 80ms ease;
 }
 
-.terminal-entry:hover {
-  background: var(--focus-bg);
-}
-
-.terminal-entry.focused {
-  background: var(--focus-bg);
-}
-
+.terminal-entry:hover { background: var(--focus-bg); }
+.terminal-entry.focused { background: var(--focus-bg); }
 .terminal-entry.focused.idle,
-.terminal-entry.focused.busy {
-  border-left-color: var(--border-focus);
-}
+.terminal-entry.focused.busy { border-left-color: var(--border-focus); }
 
-.status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
+.status-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
 .status-dot.idle { background: var(--idle-color); }
 .status-dot.busy { background: var(--busy-color); }
 
-.entry-info {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
+.entry-info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.entry-top { display: flex; align-items: baseline; gap: 6px; }
+.shell-name { font-weight: 500; white-space: nowrap; }
+.status-label { font-size: 11px; color: var(--muted, #888); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.entry-cwd { font-size: 10px; color: var(--muted, #666); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+
+/* ── Git Log View ── */
+
+.git-log-view {
+  padding: 4px 0;
 }
-
-.entry-top {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.shell-name {
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.status-label {
-  font-size: 11px;
-  color: var(--muted, #888);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.entry-cwd {
-  font-size: 10px;
-  color: var(--muted, #666);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  direction: rtl;
-  text-align: left;
-}
-
-/* ── Git Panel Layout ── */
-
-.git-panel {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
-.git-commit-list {
-  flex-shrink: 0;
-  overflow-y: auto;
-  max-height: 50%;
-}
-
-.diff-container {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  border-top: 1px solid var(--tab-border);
-}
-
-/* ── Git History ── */
 
 .git-branch-bar {
   display: flex;
@@ -201,16 +138,8 @@ body {
   font-weight: 500;
 }
 
-.git-branch-icon {
-  font-size: 13px;
-  opacity: 0.7;
-}
-
-.git-branch-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.git-branch-icon { font-size: 13px; opacity: 0.7; }
+.git-branch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .git-entry {
   padding: 6px 12px;
@@ -219,142 +148,216 @@ body {
   transition: background 80ms ease;
 }
 
-.git-entry:hover {
-  background: var(--focus-bg);
-}
+.git-entry:hover { background: var(--focus-bg); }
+.git-entry-selected { background: var(--selected-bg); border-left-color: var(--selected-border); }
+.git-entry-selected:hover { background: var(--selected-bg); }
 
-.git-entry-selected {
-  background: var(--selected-bg);
-  border-left-color: var(--selected-border);
-}
+.git-entry-top { display: flex; align-items: baseline; gap: 6px; }
+.git-subject { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.git-entry-meta { display: flex; align-items: baseline; gap: 4px; margin-top: 2px; font-size: 10px; color: var(--muted, #666); }
+.git-hash { font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace; color: var(--git-hash-color); }
+.git-separator { opacity: 0.5; }
+.git-author, .git-date { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.git-entry-selected:hover {
-  background: var(--selected-bg);
-}
+/* ── Diff Full View (navigation mode) ── */
 
-.git-entry-top {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.git-subject {
-  font-size: 12px;
-  font-weight: 400;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-.git-entry-meta {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  margin-top: 2px;
-  font-size: 10px;
-  color: var(--muted, #666);
-}
-
-.git-hash {
-  font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace;
-  color: var(--git-hash-color);
-}
-
-.git-separator {
-  opacity: 0.5;
-}
-
-.git-author,
-.git-date {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* ── Diff View ── */
-
-.diff-view {
+.diff-full-view {
   display: flex;
   flex-direction: column;
+  height: 100%;
 }
 
-.diff-header {
+.diff-topbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px;
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--muted, #888);
-}
-
-.diff-close {
-  border: none;
-  background: none;
-  color: var(--muted, #888);
-  cursor: pointer;
-  font-size: 12px;
-  padding: 2px 4px;
-  border-radius: 3px;
-}
-
-.diff-close:hover {
-  color: var(--tab-active);
-  background: var(--focus-bg);
-}
-
-.diff-files {
-  padding: 0 8px 6px;
-}
-
-.diff-file {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 4px;
-  font-size: 11px;
-  border-radius: 3px;
-}
-
-.diff-file:hover {
-  background: var(--focus-bg);
-}
-
-.diff-file-status {
-  font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace;
-  font-size: 10px;
-  font-weight: 600;
-  width: 14px;
-  text-align: center;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--tab-border);
   flex-shrink: 0;
 }
 
-.diff-status-A { color: var(--diff-add); }
-.diff-status-M { color: var(--git-hash-color); }
-.diff-status-D { color: var(--diff-del); }
-.diff-status-R { color: var(--diff-hunk); }
+.diff-back {
+  border: none;
+  background: none;
+  color: var(--git-hash-color);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
 
-.diff-file-path {
+.diff-back:hover {
+  background: var(--focus-bg);
+}
+
+.diff-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 0 12px;
+}
+
+.diff-commit-info {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--tab-border);
+}
+
+.diff-commit-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 4px;
+  word-break: break-word;
+}
+
+.diff-commit-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--muted, #666);
+  margin-bottom: 4px;
+}
+
+.diff-summary-stats {
+  font-size: 10px;
+  color: var(--muted, #888);
+}
+
+.diff-files-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 6px 0;
+}
+
+/* ── File Diff Card ── */
+
+.file-diff-card {
+  border: 1px solid var(--diff-border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--card-bg);
+}
+
+.file-diff-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--diff-border);
+}
+
+.file-diff-header:hover { background: var(--focus-bg); }
+
+.file-diff-chevron {
+  font-size: 10px;
+  opacity: 0.5;
+  transition: transform 120ms ease;
+  flex-shrink: 0;
+}
+
+.file-diff-chevron.collapsed { transform: rotate(-90deg); }
+
+.file-diff-status {
+  font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace;
+  font-size: 9px;
+  font-weight: 700;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.file-diff-status-A { background: rgba(34, 197, 94, 0.2); color: var(--diff-add-fg); }
+.file-diff-status-M { background: rgba(96, 165, 250, 0.2); color: var(--git-hash-color); }
+.file-diff-status-D { background: rgba(239, 68, 68, 0.2); color: var(--diff-del-fg); }
+.file-diff-status-R { background: rgba(168, 85, 247, 0.2); color: #a855f7; }
+
+.file-diff-name {
+  flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  direction: rtl;
-  text-align: left;
-}
-
-.diff-patch {
   font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace;
   font-size: 11px;
-  line-height: 1.5;
+}
+
+.file-diff-dir { opacity: 0.5; }
+
+.file-diff-stats {
+  display: flex;
+  gap: 4px;
+  font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace;
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.file-diff-add { color: var(--diff-add-fg); }
+.file-diff-del { color: var(--diff-del-fg); }
+
+.file-diff-binary {
   padding: 8px 12px;
+  font-size: 11px;
+  color: var(--muted, #666);
+  font-style: italic;
+}
+
+/* ── Diff Table ── */
+
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  table-layout: fixed;
+}
+
+.diff-table td { padding: 0; vertical-align: top; }
+
+.diff-line-num {
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+  text-align: right;
+  padding: 0 4px !important;
+  color: var(--diff-line-num);
+  user-select: none;
+  font-size: 10px;
+  border-right: 1px solid var(--diff-border);
+}
+
+.diff-line-content {
+  padding: 0 6px !important;
   white-space: pre;
   overflow-x: auto;
   user-select: text;
-  color: var(--text, #ccc);
 }
+
+.diff-line-marker {
+  display: inline-block;
+  width: 10px;
+  user-select: none;
+  opacity: 0.6;
+}
+
+.diff-line-add { background: var(--diff-add-bg); }
+.diff-line-add .diff-line-content { color: var(--diff-add-fg); }
+.diff-line-add .diff-line-marker { color: var(--diff-add-fg); opacity: 1; }
+
+.diff-line-del { background: var(--diff-del-bg); }
+.diff-line-del .diff-line-content { color: var(--diff-del-fg); }
+.diff-line-del .diff-line-marker { color: var(--diff-del-fg); opacity: 1; }
+
+.diff-line-hunk { background: var(--diff-hunk-bg); }
+.diff-line-hunk .diff-line-content { color: var(--diff-hunk-fg); font-size: 10px; padding: 2px 6px !important; }
+.diff-line-hunk .diff-line-num { background: var(--diff-hunk-bg); }
 
 .empty-message {
   padding: 12px;
