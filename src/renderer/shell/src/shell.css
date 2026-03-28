@@ -179,6 +179,7 @@ body {
 	flex-direction: column;
 	overflow: hidden;
 	min-height: 0;
+	padding-top: var(--toolbar-height);
 	border-left: 1px solid var(--border);
 	background: rgba(var(--bg-rgb), calc(1 - (1 - var(--canvas-opacity)) / 2));
 }

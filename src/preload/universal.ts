@@ -165,6 +165,12 @@ contextBridge.exposeInMainWorld("api", {
   runInTerminal: (command: string) =>
     ipcRenderer.send("viewer:run-in-terminal", command),
 
+  // Git
+  gitLog: (repoPath: string, maxCount?: number) =>
+    ipcRenderer.invoke("git:log", repoPath, maxCount),
+  gitCurrentBranch: (repoPath: string) =>
+    ipcRenderer.invoke("git:current-branch", repoPath),
+
   // Viewer
   readFile: (path: string) =>
     ipcRenderer.invoke("fs:readfile", path),

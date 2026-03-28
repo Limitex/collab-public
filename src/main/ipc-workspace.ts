@@ -843,4 +843,26 @@ export function registerWorkspaceHandlers(
       return { ok: false };
     },
   );
+
+  ipcMain.handle(
+    "git:log",
+    async (_event, repoPath: string, maxCount?: number) => {
+      try {
+        return await gitOps.getLog(repoPath, maxCount);
+      } catch {
+        return [];
+      }
+    },
+  );
+
+  ipcMain.handle(
+    "git:current-branch",
+    async (_event, repoPath: string) => {
+      try {
+        return await gitOps.getCurrentBranch(repoPath);
+      } catch {
+        return null;
+      }
+    },
+  );
 }

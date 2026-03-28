@@ -208,6 +208,12 @@ async function init() {
 		onNoteSurfaceFocus: noteSurfaceFocus,
 		onSwitch(index) {
 			window.shellApi.workspaceSwitch(index);
+			const ws = workspaceManager.getActiveWorkspace();
+			if (ws?.path) {
+				terminalListWebview.send(
+					"terminal-list:workspace-path", ws.path,
+				);
+			}
 		},
 		onApplyNavVisibility() {
 			panelManager.applyVisibility();
@@ -1069,6 +1075,13 @@ async function init() {
 			terminalListWebview.send(
 				"terminal-list:init", initEntries,
 			);
+
+			const activeWs = workspaceManager.getActiveWorkspace();
+			if (activeWs?.path) {
+				terminalListWebview.send(
+					"terminal-list:workspace-path", activeWs.path,
+				);
+			}
 
 			const focusedId = tileManager.getFocusedTileId();
 			if (focusedId) {

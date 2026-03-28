@@ -201,6 +201,21 @@ export interface CollabApi {
     filePath: string,
   ) => Promise<Backlink[]>;
 
+  // Git
+  gitLog: (
+    repoPath: string,
+    maxCount?: number,
+  ) => Promise<
+    Array<{
+      hash: string;
+      shortHash: string;
+      author: string;
+      date: string;
+      subject: string;
+    }>
+  >;
+  gitCurrentBranch: (repoPath: string) => Promise<string | null>;
+
   // PTY
   ptyCreate: (cwd?: string, cols?: number, rows?: number) => Promise<PtySession>;
   ptyWrite: (

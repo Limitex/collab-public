@@ -158,6 +158,46 @@ export function sanitizeBranchName(branch: string): string {
     .replace(/^-|-$/g, "");
 }
 
+export interface GitLogEntry {
+  hash: string;
+  shortHash: string;
+  author: string;
+  date: string;
+  subject: string;
+}
+
+const GIT_LOG_MAX_COUNT = 200;
+
+/**
+ * Get recent commit history for a repository.
+ */
+export async function getLog(
+  repoPath: string,
+  maxCount: number = GIT_LOG_MAX_COUNT,
+): Promise<GitLogEntry[]> {
+  const sep = "<%>";
+  const format = [`%H`, `%h`, `%an`, `%aI`, `%s`].join(sep);
+  const output = await git(
+    ["log", `--max-count=${maxCount}`, `--format=${format}`],
+    repoPath,
+  );
+
+  return output
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [hash, shortHash, author, date, subject] = line.split(sep);
+      return {
+        hash: hash!,
+        shortHash: shortHash!,
+        author: author!,
+        date: date!,
+        subject: subject!,
+      };
+    });
+}
+
 /**
  * Validate a branch name for git.
  * Returns null if valid, or an error message string.
