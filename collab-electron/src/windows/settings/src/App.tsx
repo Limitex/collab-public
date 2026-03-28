@@ -7,6 +7,7 @@ import {
   Moon,
   Monitor,
   Terminal,
+  FolderOpen,
 } from "@phosphor-icons/react";
 
 type ThemeMode = "light" | "dark" | "system";
@@ -19,6 +20,8 @@ interface SettingsApi {
   getAgents: () => Promise<AgentStatus[]>;
   installSkill: (agentId: string) => Promise<{ ok: boolean }>;
   uninstallSkill: (agentId: string) => Promise<{ ok: boolean }>;
+  openFolder: () => Promise<string[] | null>;
+  getConfig: () => Promise<any>;
   close: () => void;
 }
 
@@ -414,7 +417,55 @@ function ControlsPane() {
   );
 }
 
-type Pane = "appearance" | "terminal" | "controls";
+function WorkspacesPane() {
+  const [reposRoot, setReposRoot] = useState("");
+
+  useEffect(() => {
+    api.getPref("repos_root").then((v: unknown) => {
+      if (typeof v === "string") setReposRoot(v);
+    });
+  }, []);
+
+  async function handleChangePath() {
+    const result = await api.openFolder();
+    if (!result || result.length === 0) return;
+    const newPath = result[0];
+    await api.setPref("repos_root", newPath);
+    setReposRoot(newPath);
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="space-y-1">
+        <h2 className="text-base font-semibold">Repository Storage</h2>
+        <p className="text-sm text-muted-foreground">
+          Location where cloned repositories are stored.
+        </p>
+      </div>
+
+      <div className="space-y-2">
+        <label className="text-sm font-medium">Storage Path</label>
+        <div className="flex items-center gap-2">
+          <code className="flex-1 text-xs bg-muted/30 px-3 py-2 rounded-md font-mono truncate">
+            {reposRoot || "~/.collaborator/repos/"}
+          </code>
+          <button
+            type="button"
+            onClick={handleChangePath}
+            className="shrink-0 px-3 py-1.5 text-sm rounded-md bg-accent hover:bg-accent/80 text-foreground font-medium"
+          >
+            Change
+          </button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          New workspaces will be cloned to this directory. Existing workspaces are not moved.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+type Pane = "appearance" | "terminal" | "workspaces" | "controls";
 
 const NAV_ITEMS: {
   id: Pane;
@@ -423,6 +474,7 @@ const NAV_ITEMS: {
 }[] = [
     { id: "appearance", label: "Appearance", icon: Palette },
     { id: "terminal", label: "Terminal", icon: Terminal },
+    { id: "workspaces", label: "Workspaces", icon: FolderOpen },
     { id: "controls", label: "Controls", icon: Keyboard },
   ];
 
@@ -546,6 +598,7 @@ export default function App() {
       <div className="flex-1 overflow-auto">
         {activePane === "appearance" && <AppearancePane />}
         {activePane === "terminal" && <TerminalPane />}
+        {activePane === "workspaces" && <WorkspacesPane />}
         {activePane === "controls" && <ControlsPane />}
       </div>
     </div>

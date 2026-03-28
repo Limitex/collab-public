@@ -1,6 +1,6 @@
 import { type BrowserWindow } from "electron";
 import type { FileFilter } from "./file-filter";
-import type { AppConfig } from "./config";
+import { type AppConfig, getActiveWorkroomPath } from "./config";
 import { invalidateImageCache } from "./image-service";
 import { saveWorkspaceConfig } from "./workspace-config";
 import * as watcher from "./watcher";
@@ -29,8 +29,7 @@ const fileFilterRef: { current: FileFilter | null } = {
 };
 
 function activeWorkspacePath(): string {
-  const { workspaces, active_workspace } = appConfig;
-  return workspaces[active_workspace] ?? "";
+  return getActiveWorkroomPath(appConfig);
 }
 
 function forwardToWebview(
@@ -150,6 +149,6 @@ export function registerIpcHandlers(config: AppConfig): void {
   registerFilesystemHandlers(fsCtx);
   registerWorkspaceHandlers(wsCtx, appConfig, fileFilterRef);
   registerKnowledgeHandlers(sharedCtx);
-  registerCanvasHandlers(sharedCtx);
+  registerCanvasHandlers(sharedCtx, appConfig);
   registerMiscHandlers(sharedCtx);
 }

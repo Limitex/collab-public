@@ -156,17 +156,37 @@ contextBridge.exposeInMainWorld("shellApi", {
     ipcRenderer.invoke("shell:get-workspace-path"),
 
   workspaceAdd: () => ipcRenderer.invoke("workspace:add"),
+  workspaceAddRepo: (params: { type: "url"; url: string } | { type: "local" }) =>
+    ipcRenderer.invoke("workspace:add-repo", params),
   workspaceRemove: (index: number) =>
     ipcRenderer.invoke("workspace:remove", index),
   workspaceSwitch: (index: number) =>
     ipcRenderer.invoke("workspace:switch", index),
   workspaceList: () => ipcRenderer.invoke("workspace:list"),
+  workspaceGetReposRoot: () => ipcRenderer.invoke("workspace:get-repos-root"),
+  workspaceSetReposRoot: (path: string) =>
+    ipcRenderer.invoke("workspace:set-repos-root", path),
+
+  workroomAdd: (params: { workspaceId: string; branchName: string }) =>
+    ipcRenderer.invoke("workroom:add", params),
+  workroomSwitch: (params: { workspaceId: string; workroomIndex: number }) =>
+    ipcRenderer.invoke("workroom:switch", params),
+  workroomRemove: (params: { workspaceId: string; workroomId: string }) =>
+    ipcRenderer.invoke("workroom:remove", params),
+  workroomList: () => ipcRenderer.invoke("workroom:list"),
 
   onWorkspaceChanged: (cb: (path: string) => void) => {
     const handler = (_event: unknown, path: string) => cb(path);
     ipcRenderer.on("shell:workspace-changed", handler);
     return () =>
       ipcRenderer.removeListener("shell:workspace-changed", handler);
+  },
+
+  onWorkroomChanged: (cb: (path: string) => void) => {
+    const handler = (_event: unknown, path: string) => cb(path);
+    ipcRenderer.on("shell:workroom-changed", handler);
+    return () =>
+      ipcRenderer.removeListener("shell:workroom-changed", handler);
   },
 
   onCanvasPinch: (cb: (deltaY: number) => void) => {

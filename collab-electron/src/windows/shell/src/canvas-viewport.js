@@ -88,6 +88,7 @@ export function createViewport(canvasEl, gridCanvas) {
 	}
 
 	function updateCanvas() {
+		if (!state) return;
 		drawGrid();
 		if (onUpdate) onUpdate();
 	}
@@ -178,8 +179,10 @@ export function createViewport(canvasEl, gridCanvas) {
 	new ResizeObserver(() => {
 		const w = canvasEl.clientWidth;
 		const h = canvasEl.clientHeight;
-		state.panX += (w - prevCanvasW) / 2;
-		state.panY += (h - prevCanvasH) / 2;
+		if (state) {
+			state.panX += (w - prevCanvasW) / 2;
+			state.panY += (h - prevCanvasH) / 2;
+		}
 		prevCanvasW = w;
 		prevCanvasH = h;
 		resizeGridCanvas();

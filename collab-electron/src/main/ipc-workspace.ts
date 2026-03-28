@@ -11,10 +11,17 @@ import {
   realpathSync,
   existsSync,
 } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { cp, readdir, readFile, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
+import { randomUUID } from "node:crypto";
 import fm from "front-matter";
-import { saveConfig, type AppConfig } from "./config";
+import {
+  saveConfig,
+  getActiveWorkroomPath,
+  type AppConfig,
+  type Workspace,
+  type WorkRoom,
+} from "./config";
 import {
   loadWorkspaceConfig,
   saveWorkspaceConfig,
@@ -27,6 +34,7 @@ import * as watcher from "./watcher";
 import * as wikilinkIndex from "./wikilink-index";
 import * as agentActivity from "./agent-activity";
 import { trackEvent } from "./analytics";
+import * as gitOps from "./git-ops";
 import type { TreeNode } from "@collab/shared/types";
 
 export interface IpcWorkspaceContext {
@@ -83,8 +91,6 @@ function initWorkspaceFiles(workspacePath: string): void {
 
 /**
  * Start all workspace-dependent services for the given path.
- * Handles watcher, file filter, wikilink index, agent activity,
- * thumbnail cache, and workspace config loading.
  */
 export function startWorkspaceServices(
   path: string,
@@ -114,6 +120,29 @@ function notifyWorkspaceChanged(
   ctx.forwardToWebview("viewer", "workspace-changed", path);
   ctx.forwardToWebview("terminal", "workspace-changed", path);
   ctx.mainWindow()?.webContents.send("shell:workspace-changed", path);
+}
+
+function notifyWorkroomChanged(
+  ctx: IpcWorkspaceContext,
+  path: string,
+): void {
+  ctx.forwardToWebview("nav", "workspace-changed", path);
+  ctx.forwardToWebview("viewer", "workspace-changed", path);
+  ctx.forwardToWebview("terminal", "workspace-changed", path);
+  ctx.mainWindow()?.webContents.send("shell:workroom-changed", path);
+}
+
+/**
+ * Get the active workspace object, or null.
+ */
+function getActiveWorkspace(appConfig: AppConfig): Workspace | null {
+  if (
+    appConfig.active_workspace < 0 ||
+    appConfig.active_workspace >= appConfig.workspaces.length
+  ) {
+    return null;
+  }
+  return appConfig.workspaces[appConfig.active_workspace]!;
 }
 
 const LEGACY_FM_FIELDS = new Set([
@@ -226,6 +255,17 @@ export function registerWorkspaceHandlers(
     return getWsConfig(path);
   }
 
+  function switchServices(newPath: string): void {
+    if (newPath) {
+      startWorkspaceServices(newPath, (f) => {
+        fileFilterRef.current = f;
+      });
+    } else {
+      stopWorkspaceServices();
+      fileFilterRef.current = null;
+    }
+  }
+
   ipcMain.handle("config:get", () => appConfig);
   ipcMain.handle("app:version", () => app.getVersion());
 
@@ -266,10 +306,175 @@ export function registerWorkspaceHandlers(
     () => ctx.getActiveWorkspacePath() || null,
   );
 
+  // ── Workspace list ──
+
   ipcMain.handle("workspace:list", () => ({
     workspaces: appConfig.workspaces,
     active: appConfig.active_workspace,
   }));
+
+  // ── Add workspace from git repo URL ──
+
+  ipcMain.handle(
+    "workspace:add-repo",
+    async (
+      _event,
+      params: { type: "url"; url: string } | { type: "local" },
+    ) => {
+      const win = ctx.mainWindow();
+      if (!win) return { error: "No window" };
+
+      let workspace: Workspace;
+
+      if (params.type === "url") {
+        if (!params.url || !params.url.trim()) {
+          return { error: "Repository URL cannot be empty" };
+        }
+        const repoName = gitOps.getRepoName(params.url);
+        const repoRoot = join(appConfig.repos_root, repoName);
+        const rootPath = join(repoRoot, "Root");
+
+        // Check if already exists
+        if (existsSync(rootPath)) {
+          // Find existing workspace for this repo
+          const existingIdx = appConfig.workspaces.findIndex(
+            (ws) => ws.repoRoot === repoRoot,
+          );
+          if (existingIdx !== -1) {
+            appConfig.active_workspace = existingIdx;
+            saveConfig(appConfig);
+            const activePath = getActiveWorkroomPath(appConfig);
+            switchServices(activePath);
+            notifyWorkspaceChanged(ctx, activePath);
+            return {
+              workspaces: appConfig.workspaces,
+              active: appConfig.active_workspace,
+            };
+          }
+        }
+
+        mkdirSync(repoRoot, { recursive: true });
+
+        try {
+          await gitOps.cloneRepo(params.url, rootPath);
+        } catch (err) {
+          return { error: `Clone failed: ${(err as Error).message}` };
+        }
+
+        const branch = await gitOps.getCurrentBranch(rootPath).catch(() => "main");
+
+        const workroom: WorkRoom = {
+          id: randomUUID(),
+          branch,
+          path: rootPath,
+          isRoot: true,
+        };
+
+        workspace = {
+          id: randomUUID(),
+          name: repoName,
+          repoUrl: params.url,
+          repoRoot,
+          workrooms: [workroom],
+          activeWorkroom: 0,
+        };
+      } else {
+        // Local folder selection
+        const result = await dialog.showOpenDialog(win, {
+          properties: ["openDirectory", "createDirectory"],
+        });
+        if (result.canceled || result.filePaths.length === 0) {
+          return null;
+        }
+        const chosen = realpathSync(result.filePaths[0]!);
+
+        // Check if this folder is already registered
+        const existingIdx = appConfig.workspaces.findIndex(
+          (ws) =>
+            ws.repoRoot === chosen ||
+            ws.workrooms.some((wr) => wr.path === chosen),
+        );
+        if (existingIdx !== -1) {
+          appConfig.active_workspace = existingIdx;
+          saveConfig(appConfig);
+          const activePath = getActiveWorkroomPath(appConfig);
+          switchServices(activePath);
+          notifyWorkspaceChanged(ctx, activePath);
+          return {
+            workspaces: appConfig.workspaces,
+            active: existingIdx,
+          };
+        }
+
+        const hasGit = await gitOps.isGitRepo(chosen);
+        const repoName = basename(chosen);
+
+        if (hasGit) {
+          // Restructure: move to <repos_root>/<name>/Root/
+          const repoRoot = join(appConfig.repos_root, repoName);
+          const rootPath = join(repoRoot, "Root");
+
+          if (!existsSync(rootPath)) {
+            mkdirSync(repoRoot, { recursive: true });
+            await cp(chosen, rootPath, { recursive: true });
+          }
+
+          const branch = await gitOps.getCurrentBranch(rootPath).catch(() => "main");
+
+          const workroom: WorkRoom = {
+            id: randomUUID(),
+            branch,
+            path: rootPath,
+            isRoot: true,
+          };
+
+          workspace = {
+            id: randomUUID(),
+            name: repoName,
+            repoRoot,
+            workrooms: [workroom],
+            activeWorkroom: 0,
+          };
+        } else {
+          // Non-git folder: keep in place as a simple workspace
+          const workroom: WorkRoom = {
+            id: randomUUID(),
+            branch: "default",
+            path: chosen,
+            isRoot: true,
+          };
+
+          workspace = {
+            id: randomUUID(),
+            name: repoName,
+            repoRoot: chosen,
+            workrooms: [workroom],
+            activeWorkroom: 0,
+          };
+        }
+      }
+
+      initWorkspaceFiles(workspace.workrooms[0]!.path);
+
+      appConfig.workspaces.push(workspace);
+      appConfig.active_workspace = appConfig.workspaces.length - 1;
+      saveConfig(appConfig);
+      trackEvent("workspace_added", {
+        has_repo: !!workspace.repoUrl,
+      });
+
+      const activePath = getActiveWorkroomPath(appConfig);
+      switchServices(activePath);
+      notifyWorkspaceChanged(ctx, activePath);
+
+      return {
+        workspaces: appConfig.workspaces,
+        active: appConfig.active_workspace,
+      };
+    },
+  );
+
+  // ── Legacy workspace:add (backward compat, delegates to add-repo local) ──
 
   ipcMain.handle("workspace:add", async () => {
     const win = ctx.mainWindow();
@@ -282,43 +487,64 @@ export function registerWorkspaceHandlers(
     }
     const chosen = realpathSync(result.filePaths[0]!);
 
-    const existingIndex = appConfig.workspaces.indexOf(chosen);
-    if (existingIndex !== -1) {
-      if (existingIndex !== appConfig.active_workspace) {
-        appConfig.active_workspace = existingIndex;
+    // Check existing
+    const existingIdx = appConfig.workspaces.findIndex(
+      (ws) =>
+        ws.repoRoot === chosen ||
+        ws.workrooms.some((wr) => wr.path === chosen),
+    );
+    if (existingIdx !== -1) {
+      if (existingIdx !== appConfig.active_workspace) {
+        appConfig.active_workspace = existingIdx;
         saveConfig(appConfig);
-        startWorkspaceServices(chosen, (f) => {
-          fileFilterRef.current = f;
-        });
-        notifyWorkspaceChanged(ctx, chosen);
+        const activePath = getActiveWorkroomPath(appConfig);
+        switchServices(activePath);
+        notifyWorkspaceChanged(ctx, activePath);
       }
       return {
         workspaces: appConfig.workspaces,
-        active: existingIndex,
+        active: existingIdx,
       };
     }
 
-    const collabDir = join(chosen, ".collaborator");
-    const isNew = !existsSync(collabDir);
-    if (isNew) {
-      initWorkspaceFiles(chosen);
-    }
+    const repoName = basename(chosen);
+    const hasGit = await gitOps.isGitRepo(chosen);
+    const branch = hasGit
+      ? await gitOps.getCurrentBranch(chosen).catch(() => "main")
+      : "default";
 
-    appConfig.workspaces.push(chosen);
+    const workroom: WorkRoom = {
+      id: randomUUID(),
+      branch,
+      path: chosen,
+      isRoot: true,
+    };
+
+    const workspace: Workspace = {
+      id: randomUUID(),
+      name: repoName,
+      repoRoot: chosen,
+      workrooms: [workroom],
+      activeWorkroom: 0,
+    };
+
+    initWorkspaceFiles(chosen);
+    appConfig.workspaces.push(workspace);
     appConfig.active_workspace = appConfig.workspaces.length - 1;
     saveConfig(appConfig);
-    trackEvent("workspace_added", { is_new: isNew });
+    trackEvent("workspace_added", { is_new: true });
 
-    startWorkspaceServices(chosen, (f) => {
-      fileFilterRef.current = f;
-    });
-    notifyWorkspaceChanged(ctx, chosen);
+    const activePath = getActiveWorkroomPath(appConfig);
+    switchServices(activePath);
+    notifyWorkspaceChanged(ctx, activePath);
 
     return {
       workspaces: appConfig.workspaces,
       active: appConfig.active_workspace,
     };
   });
+
+  // ── Remove workspace ──
 
   ipcMain.handle(
     "workspace:remove",
@@ -330,8 +556,10 @@ export function registerWorkspaceHandlers(
         };
       }
 
-      const removedPath = appConfig.workspaces[index]!;
-      wsConfigMap.delete(removedPath);
+      const removedWs = appConfig.workspaces[index]!;
+      for (const wr of removedWs.workrooms) {
+        wsConfigMap.delete(wr.path);
+      }
 
       const wasActive = index === appConfig.active_workspace;
       appConfig.workspaces.splice(index, 1);
@@ -351,17 +579,9 @@ export function registerWorkspaceHandlers(
       trackEvent("workspace_removed");
 
       if (wasActive) {
-        const newPath = ctx.getActiveWorkspacePath();
-        if (newPath) {
-          startWorkspaceServices(newPath, (f) => {
-            fileFilterRef.current = f;
-          });
-          notifyWorkspaceChanged(ctx, newPath);
-        } else {
-          stopWorkspaceServices();
-          fileFilterRef.current = null;
-          notifyWorkspaceChanged(ctx, "");
-        }
+        const newPath = getActiveWorkroomPath(appConfig);
+        switchServices(newPath);
+        notifyWorkspaceChanged(ctx, newPath);
       }
 
       return {
@@ -370,6 +590,8 @@ export function registerWorkspaceHandlers(
       };
     },
   );
+
+  // ── Switch workspace ──
 
   ipcMain.handle(
     "workspace:switch",
@@ -386,13 +608,190 @@ export function registerWorkspaceHandlers(
       saveConfig(appConfig);
       trackEvent("workspace_switched");
 
-      const newPath = appConfig.workspaces[index]!;
-      startWorkspaceServices(newPath, (f) => {
-        fileFilterRef.current = f;
-      });
+      const newPath = getActiveWorkroomPath(appConfig);
+      switchServices(newPath);
       notifyWorkspaceChanged(ctx, newPath);
     },
   );
+
+  // ── WorkRoom: add ──
+
+  ipcMain.handle(
+    "workroom:add",
+    async (
+      _event,
+      params: { workspaceId: string; branchName: string },
+    ) => {
+      // Validate branch name
+      const validationError = gitOps.validateBranchName(params.branchName);
+      if (validationError) return { error: validationError };
+
+      const wsIndex = appConfig.workspaces.findIndex(
+        (ws) => ws.id === params.workspaceId,
+      );
+      if (wsIndex === -1) return { error: "Workspace not found" };
+
+      const ws = appConfig.workspaces[wsIndex]!;
+
+      // Check for duplicate branch
+      if (ws.workrooms.some((wr) => wr.branch === params.branchName)) {
+        return { error: `Branch "${params.branchName}" already exists as a WorkRoom` };
+      }
+
+      const rootWorkroom = ws.workrooms.find((wr) => wr.isRoot);
+      if (!rootWorkroom) return { error: "No root workroom" };
+
+      const dirName = gitOps.sanitizeBranchName(params.branchName);
+      const worktreePath = join(ws.repoRoot, dirName);
+
+      try {
+        await gitOps.createWorktree(
+          rootWorkroom.path,
+          params.branchName,
+          worktreePath,
+        );
+      } catch (err) {
+        return {
+          error: `Worktree creation failed: ${(err as Error).message}`,
+        };
+      }
+
+      const workroom: WorkRoom = {
+        id: randomUUID(),
+        branch: params.branchName,
+        path: worktreePath,
+        isRoot: false,
+      };
+
+      ws.workrooms.push(workroom);
+      ws.activeWorkroom = ws.workrooms.length - 1;
+      saveConfig(appConfig);
+      trackEvent("workroom_added");
+
+      initWorkspaceFiles(worktreePath);
+
+      const activePath = getActiveWorkroomPath(appConfig);
+      switchServices(activePath);
+      notifyWorkroomChanged(ctx, activePath);
+
+      return {
+        workroom,
+        workspaces: appConfig.workspaces,
+        active: appConfig.active_workspace,
+      };
+    },
+  );
+
+  // ── WorkRoom: switch ──
+
+  ipcMain.handle(
+    "workroom:switch",
+    (
+      _event,
+      params: { workspaceId: string; workroomIndex: number },
+    ) => {
+      const ws = appConfig.workspaces.find(
+        (w) => w.id === params.workspaceId,
+      );
+      if (!ws) return;
+      if (
+        params.workroomIndex < 0 ||
+        params.workroomIndex >= ws.workrooms.length ||
+        params.workroomIndex === ws.activeWorkroom
+      ) {
+        return;
+      }
+
+      ws.activeWorkroom = params.workroomIndex;
+      saveConfig(appConfig);
+      trackEvent("workroom_switched");
+
+      const activePath = getActiveWorkroomPath(appConfig);
+      switchServices(activePath);
+      notifyWorkroomChanged(ctx, activePath);
+    },
+  );
+
+  // ── WorkRoom: remove ──
+
+  ipcMain.handle(
+    "workroom:remove",
+    async (
+      _event,
+      params: { workspaceId: string; workroomId: string },
+    ) => {
+      const ws = appConfig.workspaces.find(
+        (w) => w.id === params.workspaceId,
+      );
+      if (!ws) return { error: "Workspace not found" };
+
+      const wrIndex = ws.workrooms.findIndex(
+        (wr) => wr.id === params.workroomId,
+      );
+      if (wrIndex === -1) return { error: "WorkRoom not found" };
+
+      const wr = ws.workrooms[wrIndex]!;
+      if (wr.isRoot) return { error: "Cannot remove root workroom" };
+
+      const rootWorkroom = ws.workrooms.find((w) => w.isRoot);
+      if (rootWorkroom) {
+        try {
+          await gitOps.removeWorktree(rootWorkroom.path, wr.path);
+        } catch (err) {
+          console.warn(
+            `[workroom:remove] Failed to remove worktree: ${(err as Error).message}`,
+          );
+        }
+      }
+
+      wsConfigMap.delete(wr.path);
+      ws.workrooms.splice(wrIndex, 1);
+
+      if (ws.activeWorkroom >= ws.workrooms.length) {
+        ws.activeWorkroom = ws.workrooms.length - 1;
+      } else if (ws.activeWorkroom > wrIndex) {
+        ws.activeWorkroom -= 1;
+      }
+
+      saveConfig(appConfig);
+      trackEvent("workroom_removed");
+
+      const activePath = getActiveWorkroomPath(appConfig);
+      switchServices(activePath);
+      notifyWorkroomChanged(ctx, activePath);
+
+      return {
+        workspaces: appConfig.workspaces,
+        active: appConfig.active_workspace,
+      };
+    },
+  );
+
+  // ── WorkRoom: list ──
+
+  ipcMain.handle("workroom:list", () => {
+    const ws = getActiveWorkspace(appConfig);
+    if (!ws) return { workrooms: [], active: -1 };
+    return {
+      workrooms: ws.workrooms,
+      active: ws.activeWorkroom,
+    };
+  });
+
+  // ── repos_root setting ──
+
+  ipcMain.handle(
+    "workspace:set-repos-root",
+    async (_event, newPath: string) => {
+      appConfig.repos_root = newPath;
+      saveConfig(appConfig);
+      return { ok: true };
+    },
+  );
+
+  ipcMain.handle("workspace:get-repos-root", () => appConfig.repos_root);
+
+  // ── File tree ──
 
   ipcMain.handle(
     "workspace:read-tree",

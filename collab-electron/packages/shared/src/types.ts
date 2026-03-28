@@ -103,10 +103,30 @@ export interface FolderTableData {
   columns: string[];
 }
 
+// ── Workspace / WorkRoom types ──
+
+export interface WorkRoom {
+  id: string;
+  branch: string;
+  path: string;
+  isRoot: boolean;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  repoUrl?: string;
+  repoRoot: string;
+  workrooms: WorkRoom[];
+  activeWorkroom: number;
+}
+
 // ── App config types (mirrors main/config.ts) ──
 
 export interface AppConfig {
-  workspaces: string[];
+  version: 2;
+  workspaces: Workspace[];
   active_workspace: number;
+  repos_root: string;
 }
 

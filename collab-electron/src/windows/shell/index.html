@@ -10,8 +10,6 @@
 
 <body>
 	<div id="titlebar"></div>
-	<span id="alpha-label">COLLABORATOR ALPHA &#x2022; BEWARE BUGS <a
-			href="https://github.com/collaborator-ai/collab-public/issues/new" target="_blank">[<span>CREATE ISSUE</span>]</a></span>
 
 	<button type="button" id="nav-toggle" class="panel-toggle" aria-pressed="true" aria-label="Hide Navigator"
 		title="Hide Navigator"></button>
@@ -45,6 +43,7 @@
 						</div>
 					</div>
 				</div>
+				<div id="workroom-tabs"></div>
 			</div>
 		</div>
 		<div id="nav-resize" class="resize-handle" data-panel="nav"></div>
@@ -72,6 +71,34 @@
 			<div id="canvas-skill-actions">
 				<button type="button" id="canvas-skill-skip">Skip</button>
 				<button type="button" id="canvas-skill-install">Install</button>
+			</div>
+		</div>
+	</div>
+
+	<div id="workspace-add-dialog" class="hidden">
+		<div id="workspace-add-backdrop"></div>
+		<div id="workspace-add-modal">
+			<h2>Add Workspace</h2>
+			<div id="workspace-add-tabs">
+				<button type="button" class="ws-add-tab active" data-tab="clone">Clone Repository</button>
+				<button type="button" class="ws-add-tab" data-tab="local">Add Local Folder</button>
+			</div>
+			<div id="ws-add-clone-pane" class="ws-add-pane">
+				<label for="ws-clone-url">Repository URL</label>
+				<input type="text" id="ws-clone-url" placeholder="https://github.com/user/repo.git" spellcheck="false" />
+				<div id="ws-clone-status" class="ws-add-status"></div>
+				<div class="ws-add-actions">
+					<button type="button" id="ws-clone-cancel" class="ws-add-btn secondary">Cancel</button>
+					<button type="button" id="ws-clone-submit" class="ws-add-btn primary">Clone</button>
+				</div>
+			</div>
+			<div id="ws-add-local-pane" class="ws-add-pane hidden">
+				<p class="ws-add-hint">Select a local folder containing a git repository.</p>
+				<div id="ws-local-status" class="ws-add-status"></div>
+				<div class="ws-add-actions">
+					<button type="button" id="ws-local-cancel" class="ws-add-btn secondary">Cancel</button>
+					<button type="button" id="ws-local-submit" class="ws-add-btn primary">Select Folder</button>
+				</div>
 			</div>
 		</div>
 	</div>

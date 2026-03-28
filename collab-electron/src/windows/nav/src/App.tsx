@@ -166,8 +166,10 @@ export default function App() {
 		});
 	}, []);
 
+	const wsObj = config?.workspaces?.[config?.active_workspace];
 	const workspacePath =
-		config?.workspaces?.[config?.active_workspace] ?? '';
+		wsObj?.workrooms?.[wsObj?.activeWorkroom ?? 0]?.path
+		?? (typeof wsObj === 'string' ? wsObj : '') ?? '';
 	const folders = useMemo(
 		() =>
 			workspacePath
@@ -234,26 +236,9 @@ export default function App() {
 
 	useEffect(() => {
 		return window.api.onWorkspaceChanged(
-			(newPath) => {
-				setConfig((prev) => {
-					if (!prev) return prev;
-					const idx =
-						prev.workspaces.indexOf(newPath);
-					if (idx !== -1) {
-						return {
-							...prev,
-							active_workspace: idx,
-						};
-					}
-					return {
-						...prev,
-						workspaces: [
-							...prev.workspaces,
-							newPath,
-						],
-						active_workspace:
-							prev.workspaces.length,
-					};
+			() => {
+				window.api.getConfig().then((cfg) => {
+					if (cfg) setConfig(cfg);
 				});
 			},
 		);

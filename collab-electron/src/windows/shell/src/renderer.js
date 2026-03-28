@@ -212,6 +212,21 @@ async function init() {
 		onApplyNavVisibility() {
 			panelManager.applyVisibility();
 		},
+		async onWorkroomSwitch(phase) {
+			if (phase === "before-switch") {
+				tileManager.saveCanvasImmediate();
+			} else if (phase === "after-switch") {
+				tileManager.clearCanvas(viewport);
+				const newState = await window.shellApi.canvasLoadState();
+				if (newState) {
+					viewportState.panX = newState.viewport.panX;
+					viewportState.panY = newState.viewport.panY;
+					viewportState.zoom = newState.viewport.zoom;
+					viewport.updateCanvas();
+					tileManager.restoreCanvasState(newState.tiles);
+				}
+			}
+		},
 	});
 
 	// Forward canvas opacity to all nav webviews
@@ -455,8 +470,7 @@ async function init() {
 		const cx = (screenX - viewportState.panX) / viewportState.zoom;
 		const cy = (screenY - viewportState.panY) / viewportState.zoom;
 
-		const ws = workspaceManager.getActiveWorkspace();
-		const cwd = ws ? ws.path : undefined;
+		const cwd = workspaceManager.getActiveCwd();
 		const tile = tileManager.createCanvasTile(
 			"term", cx, cy, { cwd },
 		);
@@ -526,20 +540,110 @@ async function init() {
 		focusSurface("settings");
 	});
 
-	wsAddOption.addEventListener("click", async () => {
-		workspaceManager.closeDropdown();
-		const result = await window.shellApi.workspaceAdd();
-		if (!result) return;
+	// ── Workspace add dialog ──
 
+	const wsAddDialog = document.getElementById("workspace-add-dialog");
+	const wsAddBackdrop = document.getElementById("workspace-add-backdrop");
+	const wsAddTabs = document.querySelectorAll(".ws-add-tab");
+	const wsClonePane = document.getElementById("ws-add-clone-pane");
+	const wsLocalPane = document.getElementById("ws-add-local-pane");
+	const wsCloneUrl = document.getElementById("ws-clone-url");
+	const wsCloneSubmit = document.getElementById("ws-clone-submit");
+	const wsCloneCancel = document.getElementById("ws-clone-cancel");
+	const wsCloneStatus = document.getElementById("ws-clone-status");
+	const wsLocalSubmit = document.getElementById("ws-local-submit");
+	const wsLocalCancel = document.getElementById("ws-local-cancel");
+	const wsLocalStatus = document.getElementById("ws-local-status");
+
+	function openWsAddDialog() {
+		wsAddDialog.classList.remove("hidden");
+		wsCloneUrl.value = "";
+		wsCloneStatus.textContent = "";
+		wsCloneStatus.className = "ws-add-status";
+		wsLocalStatus.textContent = "";
+		wsLocalStatus.className = "ws-add-status";
+		wsCloneUrl.focus();
+	}
+
+	function closeWsAddDialog() {
+		wsAddDialog.classList.add("hidden");
+	}
+
+	wsAddBackdrop.addEventListener("click", closeWsAddDialog);
+	wsCloneCancel.addEventListener("click", closeWsAddDialog);
+	wsLocalCancel.addEventListener("click", closeWsAddDialog);
+
+	for (const tab of wsAddTabs) {
+		tab.addEventListener("click", () => {
+			for (const t of wsAddTabs) t.classList.remove("active");
+			tab.classList.add("active");
+			const which = tab.dataset.tab;
+			wsClonePane.classList.toggle("hidden", which !== "clone");
+			wsLocalPane.classList.toggle("hidden", which !== "local");
+		});
+	}
+
+	async function handleWsAddResult(result) {
+		if (!result) return;
+		if (result.error) {
+			wsCloneStatus.textContent = result.error;
+			wsCloneStatus.className = "ws-add-status error";
+			return;
+		}
+		closeWsAddDialog();
 		const { workspaces: wsList, active } = result;
-		if (
-			workspaceManager.getWorkspaces().length < wsList.length
-		) {
-			const newPath = wsList[wsList.length - 1];
-			workspaceManager.addWorkspace(newPath);
+		// Rebuild workspace manager to match new config
+		const currentCount = workspaceManager.getWorkspaces().length;
+		if (currentCount < wsList.length) {
+			const newWs = wsList[wsList.length - 1];
+			const activePath = newWs.workrooms?.[newWs.activeWorkroom]?.path ?? newWs.repoRoot;
+			workspaceManager.addWorkspace(activePath);
 			broadcastCanvasOpacity();
 		}
 		workspaceManager.switchWorkspace(active);
+	}
+
+	wsCloneSubmit.addEventListener("click", async () => {
+		const url = wsCloneUrl.value.trim();
+		if (!url) return;
+		wsCloneSubmit.disabled = true;
+		wsCloneStatus.textContent = "Cloning...";
+		wsCloneStatus.className = "ws-add-status";
+		try {
+			const result = await window.shellApi.workspaceAddRepo({
+				type: "url",
+				url,
+			});
+			await handleWsAddResult(result);
+		} catch (err) {
+			wsCloneStatus.textContent = err.message || "Clone failed";
+			wsCloneStatus.className = "ws-add-status error";
+		} finally {
+			wsCloneSubmit.disabled = false;
+		}
+	});
+
+	wsCloneUrl.addEventListener("keydown", (e) => {
+		if (e.key === "Enter") wsCloneSubmit.click();
+		if (e.key === "Escape") closeWsAddDialog();
+	});
+
+	wsLocalSubmit.addEventListener("click", async () => {
+		wsLocalStatus.textContent = "";
+		try {
+			const result = await window.shellApi.workspaceAddRepo({
+				type: "local",
+			});
+			await handleWsAddResult(result);
+		} catch (err) {
+			wsLocalStatus.textContent = err.message || "Failed";
+			wsLocalStatus.className = "ws-add-status error";
+		}
+	});
+
+	wsAddOption.addEventListener("click", () => {
+		workspaceManager.closeDropdown();
+		openWsAddDialog();
 	});
 
 	// -- Marquee selection --
@@ -1243,10 +1347,14 @@ async function init() {
 
 	// -- Initialize workspaces --
 
-	const { workspaces: wsPaths, active } = workspaceData;
+	const { workspaces: wsConfigs, active } = workspaceData;
 
-	for (const path of wsPaths) {
-		workspaceManager.addWorkspace(path);
+	// wsConfigs may be Workspace objects (v2) or legacy strings
+	for (const wsConf of wsConfigs) {
+		const activePath = (wsConf && typeof wsConf === "object" && wsConf.workrooms)
+			? (wsConf.workrooms[wsConf.activeWorkroom ?? 0]?.path ?? wsConf.repoRoot)
+			: wsConf;
+		workspaceManager.addWorkspace(activePath, typeof wsConf === "object" ? wsConf : null);
 	}
 
 	if (workspaceManager.getWorkspaces().length === 0) {

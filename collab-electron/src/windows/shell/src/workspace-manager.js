@@ -1,5 +1,6 @@
 /**
  * Workspace lifecycle: add, switch, remove.
+ * WorkRoom (git worktree) tab management.
  * Dropdown rendering and empty state management.
  */
 
@@ -9,12 +10,17 @@ export function createWorkspaceManager({
 	panelNav, workspaceMenuItems, workspaceTriggerParent,
 	workspaceTriggerName, configs, createWebview,
 	handleDndMessage, onNoteSurfaceFocus, onSwitch,
-	onApplyNavVisibility,
+	onApplyNavVisibility, onWorkroomSwitch,
 }) {
 	const workspaces = [];
 	let activeIndex = -1;
 	let emptyStateEl = null;
 	let dropdownOpen = false;
+
+	/** Per-workspace metadata from the config (Workspace objects). */
+	let workspaceConfigs = [];
+
+	const workroomTabsEl = document.getElementById("workroom-tabs");
 
 	function showEmptyState() {
 		if (emptyStateEl) return;
@@ -52,11 +58,8 @@ export function createWorkspaceManager({
 
 		for (let i = 0; i < workspaces.length; i++) {
 			const ws = workspaces[i];
-			const parts = ws.path.split("/");
-			const name = parts.pop() || ws.path;
-			const parent = parts.length > 1
-				? parts.slice(-2).join("/") + "/"
-				: "";
+			const wsConfig = workspaceConfigs[i];
+			const displayName = wsConfig?.name || ws.path.split("/").pop() || ws.path;
 
 			const item = document.createElement("button");
 			item.type = "button";
@@ -68,14 +71,9 @@ export function createWorkspaceManager({
 			const labelSpan = document.createElement("span");
 			labelSpan.className = "dropdown-item-label";
 
-			const parentSpan = document.createElement("span");
-			parentSpan.className = "dropdown-item-parent";
-			parentSpan.textContent = parent;
-			labelSpan.appendChild(parentSpan);
-
 			const nameSpan = document.createElement("span");
 			nameSpan.className = "dropdown-item-name";
-			nameSpan.textContent = name;
+			nameSpan.textContent = displayName;
 			labelSpan.appendChild(nameSpan);
 
 			item.appendChild(labelSpan);
@@ -101,17 +99,203 @@ export function createWorkspaceManager({
 		}
 
 		if (activeIndex >= 0 && workspaces[activeIndex]) {
-			const { parent, name } =
-				splitFilepath(workspaces[activeIndex].path);
-			workspaceTriggerParent.textContent = parent;
-			workspaceTriggerName.textContent = name;
+			const wsConfig = workspaceConfigs[activeIndex];
+			if (wsConfig?.name) {
+				workspaceTriggerParent.textContent = "";
+				workspaceTriggerName.textContent = wsConfig.name;
+			} else {
+				const { parent, name } =
+					splitFilepath(workspaces[activeIndex].path);
+				workspaceTriggerParent.textContent = parent;
+				workspaceTriggerName.textContent = name;
+			}
 		} else {
 			workspaceTriggerParent.textContent = "";
 			workspaceTriggerName.textContent = "No workspace";
 		}
 	}
 
-	function addWorkspace(path) {
+	// ── WorkRoom tabs ──
+
+	function renderWorkroomTabs() {
+		if (!workroomTabsEl) return;
+		workroomTabsEl.innerHTML = "";
+
+		if (activeIndex < 0) return;
+		const wsConfig = workspaceConfigs[activeIndex];
+		if (!wsConfig || !wsConfig.workrooms) return;
+
+		const activeWr = wsConfig.activeWorkroom ?? 0;
+
+		for (let i = 0; i < wsConfig.workrooms.length; i++) {
+			const wr = wsConfig.workrooms[i];
+			const tab = document.createElement("button");
+			tab.type = "button";
+			tab.className = "workroom-tab" + (i === activeWr ? " active" : "");
+			tab.textContent = wr.branch;
+
+			tab.addEventListener("click", () => {
+				if (i === activeWr) return;
+				switchWorkroom(i);
+			});
+
+			// Close button (not for root workroom)
+			if (!wr.isRoot) {
+				const closeBtn = document.createElement("span");
+				closeBtn.className = "workroom-tab-close";
+				closeBtn.innerHTML = "&times;";
+				closeBtn.addEventListener("click", (e) => {
+					e.stopPropagation();
+					removeWorkroom(wr.id);
+				});
+				tab.appendChild(closeBtn);
+			}
+
+			workroomTabsEl.appendChild(tab);
+		}
+
+		// Add "+" button
+		const addBtn = document.createElement("button");
+		addBtn.type = "button";
+		addBtn.className = "workroom-add-btn";
+		addBtn.textContent = "+";
+		addBtn.title = "New WorkRoom (branch)";
+		addBtn.addEventListener("click", () => {
+			promptAddWorkroom();
+		});
+		workroomTabsEl.appendChild(addBtn);
+	}
+
+	function promptAddWorkroom() {
+		if (!workroomTabsEl) return;
+		// Remove existing input if any
+		const existing = workroomTabsEl.querySelector(".workroom-inline-input");
+		if (existing) { existing.remove(); return; }
+
+		const input = document.createElement("input");
+		input.type = "text";
+		input.className = "workroom-inline-input";
+		input.placeholder = "branch name";
+		input.spellcheck = false;
+
+		// Insert before the "+" button
+		const addBtn = workroomTabsEl.querySelector(".workroom-add-btn");
+		if (addBtn) {
+			workroomTabsEl.insertBefore(input, addBtn);
+		} else {
+			workroomTabsEl.appendChild(input);
+		}
+		input.focus();
+
+		async function submit() {
+			const branchName = input.value.trim();
+			input.remove();
+			if (!branchName) return;
+
+			const wsConfig = workspaceConfigs[activeIndex];
+			if (!wsConfig) return;
+
+			const result = await window.shellApi.workroomAdd({
+				workspaceId: wsConfig.id,
+				branchName,
+			});
+
+			if (result?.error) {
+				// Show error in status area briefly
+				const statusEl = document.createElement("span");
+				statusEl.className = "workroom-error";
+				statusEl.textContent = result.error;
+				workroomTabsEl.appendChild(statusEl);
+				setTimeout(() => statusEl.remove(), 3000);
+				return;
+			}
+
+			if (result?.workspaces) {
+				workspaceConfigs = result.workspaces;
+				renderWorkroomTabs();
+				const newWsConfig = workspaceConfigs[activeIndex];
+				if (newWsConfig) {
+					const wr = newWsConfig.workrooms[newWsConfig.activeWorkroom];
+					if (wr) {
+						updateActivePath(wr.path);
+					}
+				}
+			}
+		}
+
+		input.addEventListener("keydown", (e) => {
+			if (e.key === "Enter") { e.preventDefault(); submit(); }
+			if (e.key === "Escape") { input.remove(); }
+		});
+		input.addEventListener("blur", () => {
+			// Small delay to allow click-away vs submit race
+			setTimeout(() => { if (input.parentNode) input.remove(); }, 150);
+		});
+	}
+
+	async function switchWorkroom(wrIndex) {
+		const wsConfig = workspaceConfigs[activeIndex];
+		if (!wsConfig) return;
+
+		// Save current canvas before switching
+		if (onWorkroomSwitch) {
+			await onWorkroomSwitch("before-switch");
+		}
+
+		await window.shellApi.workroomSwitch({
+			workspaceId: wsConfig.id,
+			workroomIndex: wrIndex,
+		});
+
+		wsConfig.activeWorkroom = wrIndex;
+		const wr = wsConfig.workrooms[wrIndex];
+		if (wr) {
+			updateActivePath(wr.path);
+		}
+		renderWorkroomTabs();
+
+		// Load new workroom's canvas
+		if (onWorkroomSwitch) {
+			await onWorkroomSwitch("after-switch");
+		}
+	}
+
+	async function removeWorkroom(wrId) {
+		const wsConfig = workspaceConfigs[activeIndex];
+		if (!wsConfig) return;
+
+		const result = await window.shellApi.workroomRemove({
+			workspaceId: wsConfig.id,
+			workroomId: wrId,
+		});
+
+		if (result?.error) {
+			alert(result.error);
+			return;
+		}
+
+		if (result?.workspaces) {
+			workspaceConfigs = result.workspaces;
+			const newWsConfig = workspaceConfigs[activeIndex];
+			if (newWsConfig) {
+				const wr = newWsConfig.workrooms[newWsConfig.activeWorkroom];
+				if (wr) {
+					updateActivePath(wr.path);
+				}
+			}
+			renderWorkroomTabs();
+		}
+	}
+
+	function updateActivePath(newPath) {
+		if (activeIndex < 0 || !workspaces[activeIndex]) return;
+		workspaces[activeIndex].path = newPath;
+		workspaces[activeIndex].nav.send("workspace-changed", newPath);
+	}
+
+	// ── Workspace lifecycle ──
+
+	function addWorkspace(path, wsConfig) {
 		const navContainer = document.createElement("div");
 		navContainer.className = "nav-container";
 		navContainer.style.display = "none";
@@ -126,6 +310,7 @@ export function createWorkspaceManager({
 
 		const wsData = { path, nav: navHandle, navContainer };
 		workspaces.push(wsData);
+		workspaceConfigs.push(wsConfig || null);
 
 		navHandle.send("workspace-changed", path);
 
@@ -159,6 +344,7 @@ export function createWorkspaceManager({
 
 		onApplyNavVisibility();
 		renderDropdown();
+		renderWorkroomTabs();
 		onSwitch(index);
 	}
 
@@ -180,6 +366,7 @@ export function createWorkspaceManager({
 		ws.nav.webview.remove();
 		ws.navContainer.remove();
 		workspaces.splice(index, 1);
+		workspaceConfigs.splice(index, 1);
 
 		activeIndex = -1;
 
@@ -193,10 +380,28 @@ export function createWorkspaceManager({
 		}
 
 		renderDropdown();
+		renderWorkroomTabs();
 	}
 
 	function getAllNavWebviews() {
 		return workspaces.map((ws) => ws.nav);
+	}
+
+	/**
+	 * Returns the active workroom's path (for terminal CWD etc.)
+	 */
+	function getActiveCwd() {
+		if (activeIndex < 0) return undefined;
+		const wsConfig = workspaceConfigs[activeIndex];
+		if (wsConfig?.workrooms) {
+			const wr = wsConfig.workrooms[wsConfig.activeWorkroom ?? 0];
+			if (wr) return wr.path;
+		}
+		return workspaces[activeIndex]?.path;
+	}
+
+	function setWorkspaceConfigs(configs) {
+		workspaceConfigs = configs;
 	}
 
 	return {
@@ -208,7 +413,10 @@ export function createWorkspaceManager({
 		},
 		getActiveIndex() { return activeIndex; },
 		getWorkspaces() { return workspaces; },
+		getActiveCwd,
+		setWorkspaceConfigs,
 		renderDropdown,
+		renderWorkroomTabs,
 		getAllNavWebviews,
 		showEmptyState,
 		hideEmptyState,

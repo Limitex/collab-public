@@ -30,8 +30,9 @@ function App() {
 
   const createTab = useCallback(async (): Promise<Session> => {
     const config = await window.api.getConfig();
-    const cwd =
-      config?.workspaces?.[config?.active_workspace] || undefined;
+    const ws = config?.workspaces?.[config?.active_workspace];
+    const cwd = ws?.workrooms?.[ws?.activeWorkroom ?? 0]?.path
+      ?? (typeof ws === "string" ? ws : undefined);
     const { cols, rows } = estimateTermSize();
     const result = await window.api.ptyCreate(cwd, cols, rows);
     const shellName = result.shell.split("/").pop() || "shell";
@@ -122,7 +123,9 @@ function App() {
     didInit.current = true;
     ensureTab();
     window.api.getConfig().then((cfg) => {
-      const wp = cfg?.workspaces?.[cfg?.active_workspace];
+      const ws = cfg?.workspaces?.[cfg?.active_workspace];
+      const wp = ws?.workrooms?.[ws?.activeWorkroom ?? 0]?.path
+        ?? (typeof ws === "string" ? ws : null);
       if (wp) setWorkspacePath(wp);
     });
   }, [ensureTab]);

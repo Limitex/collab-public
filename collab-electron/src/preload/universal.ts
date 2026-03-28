@@ -97,6 +97,16 @@ const wsChangedBuffer = (
 };
 ipcRenderer.on("workspace-changed", wsChangedBuffer);
 
+// -- Workroom-changed buffer -----------------------------------------
+let bufferedWorkroomPath: string | null = null;
+const wrChangedBuffer = (
+  _event: unknown,
+  path: string,
+) => {
+  bufferedWorkroomPath = path;
+};
+ipcRenderer.on("workroom-changed", wrChangedBuffer);
+
 // -- Nav-visibility buffer -------------------------------------------
 let bufferedNavVisible: boolean | null = null;
 const navVisBuffer = (
@@ -391,6 +401,22 @@ contextBridge.exposeInMainWorld("api", {
     ipcRenderer.on("workspace-changed", handler);
     return () =>
       ipcRenderer.removeListener("workspace-changed", handler);
+  },
+  onWorkroomChanged: (
+    cb: (workroomPath: string) => void,
+  ) => {
+    if (bufferedWorkroomPath !== null) {
+      cb(bufferedWorkroomPath);
+      bufferedWorkroomPath = null;
+    }
+    ipcRenderer.removeListener("workroom-changed", wrChangedBuffer);
+    const handler = (
+      _event: unknown,
+      path: unknown,
+    ) => cb(path as string);
+    ipcRenderer.on("workroom-changed", handler);
+    return () =>
+      ipcRenderer.removeListener("workroom-changed", handler);
   },
   onWikilinksUpdated: (cb: (paths: string[]) => void) => {
     const handler = (

@@ -114,8 +114,9 @@ export default function App() {
 	// Load workspace path on mount
 	useEffect(() => {
 		window.api.getConfig().then((config) => {
-			const active =
-				config.workspaces?.[config.active_workspace];
+			const ws = config.workspaces?.[config.active_workspace];
+			const active = ws?.workrooms?.[ws?.activeWorkroom ?? 0]?.path
+				?? (typeof ws === "string" ? ws : null);
 			if (active) setWorkspacePath(active);
 		});
 	}, []);

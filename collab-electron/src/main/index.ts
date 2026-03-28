@@ -442,6 +442,7 @@ function createWindow(): void {
     titleBarStyle: "hidden",
     vibrancy: "under-window",
     visualEffectState: "active",
+    backgroundColor: "#000000",
     trafficLightPosition: { x: 14, y: 12 },
     webPreferences: {
       preload: getPreloadPath("shell"),
@@ -457,6 +458,8 @@ function createWindow(): void {
   }
 
   mainWindow = new BrowserWindow(windowOptions);
+
+  mainWindow.webContents.openDevTools();
 
   if (state.isMaximized) {
     mainWindow.maximize();
@@ -740,9 +743,9 @@ app.whenReady().then(async () => {
   registerIpcHandlers(config);
   registerIntegrationsIpc();
   setupUpdateIPC();
-  updateManager.init({
-    onBeforeQuit: () => shutdownBackgroundServices(),
-  });
+  // updateManager.init({
+  //   onBeforeQuit: () => shutdownBackgroundServices(),
+  // });
 
   if (getTerminalMode() === "sidecar") {
     try {
