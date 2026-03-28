@@ -28,16 +28,33 @@ function TerminalTab({ sessionId, visible, restored, scrollbackData, mode }: Ter
 	useEffect(() => {
 		if (!containerRef.current) return;
 
+		const DEFAULT_FONT_FAMILY = 'Menlo, Monaco, "Courier New", monospace';
+		const DEFAULT_FONT_SIZE = 12;
+
 		const term = new Terminal({
 			theme: getTheme(),
-			fontFamily: 'Menlo, Monaco, "Courier New", monospace',
-			fontSize: 12,
+			fontFamily: DEFAULT_FONT_FAMILY,
+			fontSize: DEFAULT_FONT_SIZE,
 			fontWeight: "300",
 			fontWeightBold: "500",
 			cursorBlink: true,
 			scrollback: 200000,
 			allowProposedApi: true,
 		});
+
+		// Apply font preferences asynchronously
+		Promise.all([
+			window.api.getPref("terminalFontFamily"),
+			window.api.getPref("terminalFontSize"),
+		]).then(([family, size]) => {
+			if (typeof family === "string" && family.trim()) {
+				term.options.fontFamily = family;
+			}
+			if (typeof size === "number" && size > 0) {
+				term.options.fontSize = size;
+			}
+			fitRef.current?.fit();
+		}).catch(() => {});
 
 		const fit = new FitAddon();
 		term.loadAddon(fit);

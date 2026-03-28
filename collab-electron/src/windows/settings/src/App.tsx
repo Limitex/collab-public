@@ -329,6 +329,8 @@ function TerminalPane() {
   const [shellPath, setShellPath] = useState("");
   const [shellArgs, setShellArgs] = useState("");
   const [shellEnv, setShellEnv] = useState("");
+  const [fontFamily, setFontFamily] = useState("");
+  const [fontSize, setFontSize] = useState("");
 
   useEffect(() => {
     api.getPref("terminalMode")
@@ -345,6 +347,12 @@ function TerminalPane() {
     api.getPref("shellEnv").then((v) => {
       if (typeof v === "string") setShellEnv(v);
     }).catch(() => { });
+    api.getPref("terminalFontFamily").then((v) => {
+      if (typeof v === "string") setFontFamily(v);
+    }).catch(() => { });
+    api.getPref("terminalFontSize").then((v) => {
+      if (typeof v === "number") setFontSize(String(v));
+    }).catch(() => { });
   }, []);
 
   async function handleModeChange(value: TerminalMode) {
@@ -355,6 +363,8 @@ function TerminalPane() {
   const shellPathTimer = useRef<ReturnType<typeof setTimeout>>();
   const shellArgsTimer = useRef<ReturnType<typeof setTimeout>>();
   const shellEnvTimer = useRef<ReturnType<typeof setTimeout>>();
+  const fontFamilyTimer = useRef<ReturnType<typeof setTimeout>>();
+  const fontSizeTimer = useRef<ReturnType<typeof setTimeout>>();
 
   function handleShellPathChange(value: string) {
     setShellPath(value);
@@ -377,6 +387,27 @@ function TerminalPane() {
     clearTimeout(shellEnvTimer.current);
     shellEnvTimer.current = setTimeout(() => {
       void api.setPref("shellEnv", value);
+    }, 500);
+  }
+
+  function handleFontFamilyChange(value: string) {
+    setFontFamily(value);
+    clearTimeout(fontFamilyTimer.current);
+    fontFamilyTimer.current = setTimeout(() => {
+      void api.setPref("terminalFontFamily", value);
+    }, 500);
+  }
+
+  function handleFontSizeChange(value: string) {
+    setFontSize(value);
+    clearTimeout(fontSizeTimer.current);
+    fontSizeTimer.current = setTimeout(() => {
+      const num = parseInt(value, 10);
+      if (num > 0) {
+        void api.setPref("terminalFontSize", num);
+      } else if (value === "") {
+        void api.setPref("terminalFontSize", null);
+      }
     }, 500);
   }
 
@@ -435,6 +466,50 @@ function TerminalPane() {
               </div>
             </button>
           ))}
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold">Font</h2>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium">Font Family</label>
+          <input
+            type="text"
+            value={fontFamily}
+            onChange={(e) => handleFontFamilyChange(e.target.value)}
+            placeholder={'Menlo, Monaco, "Courier New", monospace'}
+            spellCheck={false}
+            className="w-full rounded-md px-3 py-2 text-sm font-mono"
+            style={{
+              background: "transparent",
+              border: "1px solid color-mix(in srgb, var(--foreground) 15%, transparent)",
+              color: "var(--foreground)",
+            }}
+          />
+          <p className="text-xs text-muted-foreground">
+            CSS font-family value. Use a Nerd Font for icon support.
+          </p>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium">Font Size</label>
+          <input
+            type="number"
+            value={fontSize}
+            onChange={(e) => handleFontSizeChange(e.target.value)}
+            placeholder="12"
+            min={6}
+            max={32}
+            className="w-24 rounded-md px-3 py-2 text-sm font-mono"
+            style={{
+              background: "transparent",
+              border: "1px solid color-mix(in srgb, var(--foreground) 15%, transparent)",
+              color: "var(--foreground)",
+            }}
+          />
         </div>
       </div>
 
