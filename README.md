@@ -293,7 +293,7 @@ Once the prerequisites are installed, clone the repo and install dependencies:
 
 ```sh
 git clone https://github.com/collaborator-ai/collab-public.git
-cd collab-public/collab-electron
+cd collab-public
 bun install
 ```
 
