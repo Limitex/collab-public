@@ -88,6 +88,10 @@ export default defineConfig({
             __dirname,
             "src/renderer/terminal-list/index.html",
           ),
+          "diff-viewer": resolve(
+            __dirname,
+            "src/renderer/diff-viewer/index.html",
+          ),
         },
       },
     },

@@ -531,9 +531,28 @@ contextBridge.exposeInMainWorld("api", {
       "terminal-list:add",
       "terminal-list:remove",
       "terminal-list:focus",
+      "terminal-list:workspace-path",
       "pty-status-changed",
       "pty-exit",
     ];
+    const handlers = channels.map((ch) => {
+      const handler = (_event: unknown, ...args: unknown[]) =>
+        cb(ch, ...args);
+      ipcRenderer.on(ch, handler);
+      return { ch, handler };
+    });
+    return () => {
+      for (const { ch, handler } of handlers) {
+        ipcRenderer.removeListener(ch, handler);
+      }
+    };
+  },
+
+  // Diff viewer channels (shell renderer → diff-viewer webview)
+  onDiffViewerMessage: (
+    cb: (channel: string, ...args: unknown[]) => void,
+  ) => {
+    const channels = ["diff-viewer:show"];
     const handlers = channels.map((ch) => {
       const handler = (_event: unknown, ...args: unknown[]) =>
         cb(ch, ...args);

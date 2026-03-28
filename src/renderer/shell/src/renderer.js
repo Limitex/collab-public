@@ -84,6 +84,9 @@ async function init() {
 		document.getElementById("settings-backdrop");
 	const settingsModal = document.getElementById("settings-modal");
 	const settingsBtn = document.getElementById("settings-btn");
+	const diffOverlay = document.getElementById("diff-overlay");
+	const diffBackdrop = document.getElementById("diff-backdrop");
+	const diffModal = document.getElementById("diff-modal");
 	const updatePill = document.getElementById("update-pill");
 	const dragDropOverlay =
 		document.getElementById("drag-drop-overlay");
@@ -103,6 +106,8 @@ async function init() {
 
 	let dragCounter = 0;
 	let settingsModalOpen = false;
+	let diffModalOpen = false;
+	let diffViewerWebview = null;
 	let activeSurface = "canvas";
 	let lastNonModalSurface = "canvas";
 	let shiftHeld = false;
@@ -435,6 +440,7 @@ async function init() {
 		all.push(singletonViewer);
 		all.push(terminalListWebview);
 		all.push(singletonWebviews.settings);
+		if (diffViewerWebview) all.push(diffViewerWebview);
 		for (const [, dom] of tileManager.getTileDOMs()) {
 			if (dom.webview) {
 				all.push({
@@ -826,6 +832,9 @@ async function init() {
 	}
 
 	function handleShortcut(action) {
+		if (diffModalOpen) {
+			return;
+		}
 		if (settingsModalOpen && action !== "toggle-settings") {
 			focusSurface("settings");
 			return;
@@ -1108,6 +1117,8 @@ async function init() {
 						break;
 					}
 				}
+			} else if (event.channel === "open-diff-modal") {
+				openDiffModal(event.args[0]);
 			}
 		},
 	);
@@ -1155,6 +1166,54 @@ async function init() {
 			return;
 		}
 		focusSurface(lastNonModalSurface);
+	});
+
+	// -- Diff viewer modal --
+
+	function ensureDiffViewerWebview() {
+		if (diffViewerWebview) return diffViewerWebview;
+		diffViewerWebview = createWebview(
+			"diff-viewer", configs.diffViewer,
+			diffModal, handleDndMessage,
+		);
+		diffViewerWebview.webview.addEventListener(
+			"ipc-message", (event) => {
+				if (event.channel === "close-diff-modal") {
+					closeDiffModal();
+				}
+			},
+		);
+		return diffViewerWebview;
+	}
+
+	function openDiffModal(data) {
+		const wv = ensureDiffViewerWebview();
+		diffModalOpen = true;
+		blurNonModalSurfaces();
+		setUnderlyingShellInert(true);
+		diffOverlay.classList.remove("hidden");
+		wv.send("diff-viewer:show", data);
+	}
+
+	function closeDiffModal() {
+		if (!diffModalOpen) return;
+		diffModalOpen = false;
+		diffOverlay.classList.add("hidden");
+		if (diffViewerWebview) {
+			diffViewerWebview.webview.blur();
+		}
+		setUnderlyingShellInert(false);
+		focusSurface(lastNonModalSurface);
+	}
+
+	diffBackdrop.addEventListener("click", () => {
+		closeDiffModal();
+	});
+
+	document.addEventListener("keydown", (e) => {
+		if (e.key === "Escape" && diffModalOpen) {
+			closeDiffModal();
+		}
 	});
 
 	// -- Update pill --

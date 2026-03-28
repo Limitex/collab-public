@@ -143,6 +143,7 @@ ipcMain.handle("shell:get-view-config", () => {
     graphTile: { src: getRendererURL("graph-tile"), preload },
     settings: { src: getRendererURL("settings"), preload },
     terminalList: { src: getRendererURL("terminal-list"), preload },
+    diffViewer: { src: getRendererURL("diff-viewer"), preload },
   };
 });
 

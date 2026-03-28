@@ -370,6 +370,16 @@ export interface CollabApi {
 
   // Generic webview → shell renderer communication
   sendToHost: (channel: string, ...args: unknown[]) => void;
+
+  // Terminal list channels (shell renderer → webview via webview.send)
+  onTerminalListMessage: (
+    cb: (channel: string, ...args: unknown[]) => void,
+  ) => Unsubscribe;
+
+  // Diff viewer channels (shell renderer → diff-viewer webview)
+  onDiffViewerMessage: (
+    cb: (channel: string, ...args: unknown[]) => void,
+  ) => Unsubscribe;
 }
 
 declare global {
