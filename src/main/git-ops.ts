@@ -198,6 +198,65 @@ export async function getLog(
     });
 }
 
+export interface GitDiffFile {
+  status: string;
+  path: string;
+  oldPath?: string;
+}
+
+export interface GitDiffResult {
+  files: GitDiffFile[];
+  patch: string;
+}
+
+/**
+ * Get the diff for a single commit.
+ */
+export async function getDiff(
+  repoPath: string,
+  hash: string,
+): Promise<GitDiffResult> {
+  const [nameStatus, patch] = await Promise.all([
+    git(["diff-tree", "--no-commit-id", "-r", "--name-status", hash], repoPath),
+    git(["show", "--format=", "--patch", hash], repoPath),
+  ]);
+
+  const files = parseNameStatus(nameStatus);
+  return { files, patch };
+}
+
+/**
+ * Get the diff between two commits (from exclusive, to inclusive).
+ */
+export async function getDiffRange(
+  repoPath: string,
+  fromHash: string,
+  toHash: string,
+): Promise<GitDiffResult> {
+  const [nameStatus, patch] = await Promise.all([
+    git(["diff", "--name-status", fromHash, toHash], repoPath),
+    git(["diff", "--patch", fromHash, toHash], repoPath),
+  ]);
+
+  const files = parseNameStatus(nameStatus);
+  return { files, patch };
+}
+
+function parseNameStatus(output: string): GitDiffFile[] {
+  return output
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const parts = line.split("\t");
+      const status = parts[0]!;
+      if (status.startsWith("R") || status.startsWith("C")) {
+        return { status: status[0]!, path: parts[2]!, oldPath: parts[1]! };
+      }
+      return { status, path: parts[1]! };
+    });
+}
+
 /**
  * Validate a branch name for git.
  * Returns null if valid, or an error message string.

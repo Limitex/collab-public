@@ -170,6 +170,10 @@ contextBridge.exposeInMainWorld("api", {
     ipcRenderer.invoke("git:log", repoPath, maxCount),
   gitCurrentBranch: (repoPath: string) =>
     ipcRenderer.invoke("git:current-branch", repoPath),
+  gitDiff: (repoPath: string, hash: string) =>
+    ipcRenderer.invoke("git:diff", repoPath, hash),
+  gitDiffRange: (repoPath: string, fromHash: string, toHash: string) =>
+    ipcRenderer.invoke("git:diff-range", repoPath, fromHash, toHash),
 
   // Viewer
   readFile: (path: string) =>

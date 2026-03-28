@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
 
 type Tab = "terminals" | "git";
@@ -17,6 +17,17 @@ interface GitLogEntry {
   author: string;
   date: string;
   subject: string;
+}
+
+interface GitDiffFile {
+  status: string;
+  path: string;
+  oldPath?: string;
+}
+
+interface GitDiffResult {
+  files: GitDiffFile[];
+  patch: string;
 }
 
 function shellBasename(shell: string): string {
@@ -46,6 +57,14 @@ function formatRelativeDate(dateStr: string): string {
     year: date.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined,
   });
 }
+
+const STATUS_LABELS: Record<string, string> = {
+  A: "added",
+  M: "modified",
+  D: "deleted",
+  R: "renamed",
+  C: "copied",
+};
 
 // ── Terminal List Panel ──
 
@@ -100,6 +119,50 @@ function TerminalPanel({
   );
 }
 
+// ── Diff View ──
+
+function DiffView({
+  diff,
+  selectedCount,
+  onClose,
+}: {
+  diff: GitDiffResult;
+  selectedCount: number;
+  onClose: () => void;
+}) {
+  return (
+    <div className="diff-view">
+      <div className="diff-header">
+        <span className="diff-title">
+          {selectedCount > 1
+            ? `${selectedCount} commits selected`
+            : "Diff"}
+          {" "}
+          &middot; {diff.files.length} file{diff.files.length !== 1 ? "s" : ""}
+        </span>
+        <button type="button" className="diff-close" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+      <div className="diff-files">
+        {diff.files.map((f, i) => (
+          <div key={i} className={`diff-file diff-file-${f.status}`}>
+            <span className={`diff-file-status diff-status-${f.status}`}>
+              {f.status}
+            </span>
+            <span className="diff-file-path">
+              {f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
+            </span>
+          </div>
+        ))}
+      </div>
+      {diff.patch && (
+        <pre className="diff-patch">{diff.patch}</pre>
+      )}
+    </div>
+  );
+}
+
 // ── Git History Panel ──
 
 function GitPanel({
@@ -110,6 +173,10 @@ function GitPanel({
   const [commits, setCommits] = useState<GitLogEntry[]>([]);
   const [branch, setBranch] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [selectedHashes, setSelectedHashes] = useState<Set<string>>(new Set());
+  const [diff, setDiff] = useState<GitDiffResult | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const lastClickedIndex = useRef<number>(-1);
 
   const loadHistory = useCallback(async (path: string | null) => {
     if (!path) return;
@@ -133,6 +200,81 @@ function GitPanel({
     loadHistory(workspacePath);
   }, [workspacePath, loadHistory]);
 
+  // Load diff when selection changes
+  useEffect(() => {
+    if (!workspacePath || selectedHashes.size === 0) {
+      setDiff(null);
+      return;
+    }
+
+    const selected = commits.filter((c) => selectedHashes.has(c.hash));
+    if (selected.length === 0) {
+      setDiff(null);
+      return;
+    }
+
+    setDiffLoading(true);
+
+    const load = async () => {
+      try {
+        let result: GitDiffResult;
+        if (selected.length === 1) {
+          result = await window.api.gitDiff(workspacePath, selected[0]!.hash);
+        } else {
+          // Find oldest and newest by position in commits array
+          const indices = selected.map((s) =>
+            commits.findIndex((c) => c.hash === s.hash),
+          );
+          const minIdx = Math.min(...indices);
+          const maxIdx = Math.max(...indices);
+          // commits are newest-first, so maxIdx is oldest
+          const newest = commits[minIdx]!;
+          const oldest = commits[maxIdx]!;
+          result = await window.api.gitDiffRange(
+            workspacePath,
+            oldest.hash,
+            newest.hash,
+          );
+        }
+        setDiff(result);
+      } catch {
+        setDiff(null);
+      } finally {
+        setDiffLoading(false);
+      }
+    };
+
+    load();
+  }, [selectedHashes, workspacePath, commits]);
+
+  function handleCommitClick(index: number, e: React.MouseEvent) {
+    const commit = commits[index]!;
+
+    if (e.shiftKey && lastClickedIndex.current >= 0) {
+      // Range selection
+      const from = Math.min(lastClickedIndex.current, index);
+      const to = Math.max(lastClickedIndex.current, index);
+      const rangeHashes = new Set<string>();
+      for (let i = from; i <= to; i++) {
+        rangeHashes.add(commits[i]!.hash);
+      }
+      setSelectedHashes(rangeHashes);
+    } else {
+      // Single selection / toggle
+      if (selectedHashes.has(commit.hash) && selectedHashes.size === 1) {
+        setSelectedHashes(new Set());
+      } else {
+        setSelectedHashes(new Set([commit.hash]));
+      }
+      lastClickedIndex.current = index;
+    }
+  }
+
+  function clearSelection() {
+    setSelectedHashes(new Set());
+    lastClickedIndex.current = -1;
+  }
+
   if (!workspacePath) {
     return <div className="empty-message">No workspace selected</div>;
   }
@@ -142,33 +284,55 @@ function GitPanel({
   }
 
   return (
-    <>
-      {branch && (
-        <div className="git-branch-bar">
-          <span className="git-branch-icon">⎇</span>
-          <span className="git-branch-name">{branch}</span>
+    <div className="git-panel">
+      <div className="git-commit-list">
+        {branch && (
+          <div className="git-branch-bar">
+            <span className="git-branch-icon">⎇</span>
+            <span className="git-branch-name">{branch}</span>
+          </div>
+        )}
+        {commits.map((commit, i) => {
+          const selected = selectedHashes.has(commit.hash);
+          return (
+            <div
+              key={commit.hash}
+              className={`git-entry${selected ? " git-entry-selected" : ""}`}
+              onClick={(e) => handleCommitClick(i, e)}
+            >
+              <div className="git-entry-top">
+                <span className="git-subject">{commit.subject}</span>
+              </div>
+              <div className="git-entry-meta">
+                <span className="git-hash">{commit.shortHash}</span>
+                <span className="git-separator">&middot;</span>
+                <span className="git-author">{commit.author}</span>
+                <span className="git-separator">&middot;</span>
+                <span className="git-date">
+                  {formatRelativeDate(commit.date)}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+        {commits.length === 0 && !loading && (
+          <div className="empty-message">No commits found</div>
+        )}
+      </div>
+      {(diff || diffLoading) && (
+        <div className="diff-container">
+          {diffLoading ? (
+            <div className="empty-message">Loading diff...</div>
+          ) : diff ? (
+            <DiffView
+              diff={diff}
+              selectedCount={selectedHashes.size}
+              onClose={clearSelection}
+            />
+          ) : null}
         </div>
       )}
-      {commits.map((commit) => (
-        <div key={commit.hash} className="git-entry">
-          <div className="git-entry-top">
-            <span className="git-subject">{commit.subject}</span>
-          </div>
-          <div className="git-entry-meta">
-            <span className="git-hash">{commit.shortHash}</span>
-            <span className="git-separator">&middot;</span>
-            <span className="git-author">{commit.author}</span>
-            <span className="git-separator">&middot;</span>
-            <span className="git-date">
-              {formatRelativeDate(commit.date)}
-            </span>
-          </div>
-        </div>
-      ))}
-      {commits.length === 0 && !loading && (
-        <div className="empty-message">No commits found</div>
-      )}
-    </>
+    </div>
   );
 }
 

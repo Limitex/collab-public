@@ -865,4 +865,26 @@ export function registerWorkspaceHandlers(
       }
     },
   );
+
+  ipcMain.handle(
+    "git:diff",
+    async (_event, repoPath: string, hash: string) => {
+      try {
+        return await gitOps.getDiff(repoPath, hash);
+      } catch {
+        return { files: [], patch: "" };
+      }
+    },
+  );
+
+  ipcMain.handle(
+    "git:diff-range",
+    async (_event, repoPath: string, fromHash: string, toHash: string) => {
+      try {
+        return await gitOps.getDiffRange(repoPath, fromHash, toHash);
+      } catch {
+        return { files: [], patch: "" };
+      }
+    },
+  );
 }

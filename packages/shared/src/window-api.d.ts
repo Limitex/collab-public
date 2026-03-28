@@ -215,6 +215,21 @@ export interface CollabApi {
     }>
   >;
   gitCurrentBranch: (repoPath: string) => Promise<string | null>;
+  gitDiff: (
+    repoPath: string,
+    hash: string,
+  ) => Promise<{
+    files: Array<{ status: string; path: string; oldPath?: string }>;
+    patch: string;
+  }>;
+  gitDiffRange: (
+    repoPath: string,
+    fromHash: string,
+    toHash: string,
+  ) => Promise<{
+    files: Array<{ status: string; path: string; oldPath?: string }>;
+    patch: string;
+  }>;
 
   // PTY
   ptyCreate: (cwd?: string, cols?: number, rows?: number) => Promise<PtySession>;
