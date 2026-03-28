@@ -51,7 +51,7 @@ export default defineConfig({
     },
   },
   renderer: {
-    root: resolve(__dirname, "src/windows"),
+    root: resolve(__dirname, "src/renderer"),
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {
@@ -67,22 +67,22 @@ export default defineConfig({
       outDir: resolve(__dirname, outDir, "renderer"),
       rollupOptions: {
         input: {
-          nav: resolve(__dirname, "src/windows/nav/index.html"),
-          viewer: resolve(__dirname, "src/windows/viewer/index.html"),
-          terminal: resolve(__dirname, "src/windows/terminal/index.html"),
-          settings: resolve(__dirname, "src/windows/settings/index.html"),
-          shell: resolve(__dirname, "src/windows/shell/index.html"),
+          nav: resolve(__dirname, "src/renderer/nav/index.html"),
+          viewer: resolve(__dirname, "src/renderer/viewer/index.html"),
+          terminal: resolve(__dirname, "src/renderer/terminal/index.html"),
+          settings: resolve(__dirname, "src/renderer/settings/index.html"),
+          shell: resolve(__dirname, "src/renderer/shell/index.html"),
           "terminal-tile": resolve(
             __dirname,
-            "src/windows/terminal-tile/index.html",
+            "src/renderer/terminal-tile/index.html",
           ),
           "graph-tile": resolve(
             __dirname,
-            "src/windows/graph-tile/index.html",
+            "src/renderer/graph-tile/index.html",
           ),
           "terminal-list": resolve(
             __dirname,
-            "src/windows/terminal-list/index.html",
+            "src/renderer/terminal-list/index.html",
           ),
         },
       },

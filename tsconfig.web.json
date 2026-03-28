@@ -20,5 +20,5 @@
       "@collab/components/*": ["./packages/components/src/*"]
     }
   },
-  "include": ["src/windows/**/*", "packages/shared/src/**/*", "packages/components/src/**/*"]
+  "include": ["src/renderer/**/*", "packages/shared/src/**/*", "packages/components/src/**/*"]
 }

@@ -28,10 +28,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Update .clabot contributors array
-          if ! jq -e --arg user "$SIGNER" '.contributors | index($user)' .clabot > /dev/null 2>&1; then
-            jq --arg user "$SIGNER" '.contributors += [$user]' .clabot > .clabot.tmp
-            mv .clabot.tmp .clabot
+          # Update .github/.clabot contributors array
+          if ! jq -e --arg user "$SIGNER" '.contributors | index($user)' .github/.clabot > /dev/null 2>&1; then
+            jq --arg user "$SIGNER" '.contributors += [$user]' .github/.clabot > .github/.clabot.tmp
+            mv .github/.clabot.tmp .github/.clabot
           fi
 
           # Append to cla-signatures.json
@@ -52,7 +52,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote set-url origin "https://x-access-token:${{ secrets.PERSONAL_ACCESS_TOKEN }}@github.com/${{ github.repository }}.git"
-          git add .clabot .github/cla-signatures.json
+          git add .github/.clabot .github/cla-signatures.json
           git diff --cached --quiet && exit 0
           git commit -m "chore(legal): @${SIGNER} has signed the CLA"
           git push origin HEAD:main

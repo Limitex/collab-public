@@ -30,19 +30,16 @@ data/
 .idea/
 .worktrees/
 .claude/worktrees/
-electron/out/
 
 .collaborator/
 .superpowers/
 .crush/
 
-# Private — not published to the public repo
-# Back up these files separately when migrating machines
+# Private
 .claude/
 CLAUDE.md
 build/
 scripts/
-docs/
 dev-app-update.yml
 build-debug.log
 

@@ -2,7 +2,7 @@
 
 Collaborator is a place to build with agents.
 
-![Collaborator](screenshot.png)
+![Collaborator](docs/images/screenshot.png)
 
 Collaborator is an end-to-end environment for agentic development. Terminals, context files, and running code — all arranged on an infinite canvas in one place. No context switching, no tab hunting. Just your agents and your work, side by side.
 
