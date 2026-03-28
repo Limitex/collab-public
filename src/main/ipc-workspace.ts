@@ -145,6 +145,8 @@ function getActiveWorkspace(appConfig: AppConfig): Workspace | null {
   return appConfig.workspaces[appConfig.active_workspace]!;
 }
 
+const PREVIEW_MAX_LENGTH = 200;
+
 const LEGACY_FM_FIELDS = new Set([
   "createdAt",
   "modifiedAt",
@@ -223,7 +225,7 @@ async function readTreeRecursive(
             fileContent,
           );
           node.frontmatter = parsed.attributes;
-          node.preview = parsed.body.slice(0, 200);
+          node.preview = parsed.body.slice(0, PREVIEW_MAX_LENGTH);
         } catch {
           // Skip frontmatter parsing on failure
         }

@@ -1,4 +1,5 @@
 {
+  "extends": "./tsconfig.json",
   "compilerOptions": {
     "target": "ES2022",
     "module": "ESNext",
@@ -13,12 +14,7 @@
     "skipLibCheck": true,
     "composite": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "outDir": "out",
-    "paths": {
-      "@collab/shared/*": ["./packages/shared/src/*"],
-      "@collab/theme/*": ["./packages/theme/src/*"],
-      "@collab/components/*": ["./packages/components/src/*"]
-    }
+    "outDir": "out"
   },
   "include": ["src/renderer/**/*", "packages/shared/src/**/*", "packages/components/src/**/*"]
 }

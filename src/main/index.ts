@@ -1,17 +1,13 @@
 import {
   app,
-  BrowserWindow,
+  type BrowserWindow,
   dialog,
   ipcMain,
-  Menu,
   nativeTheme,
   net,
   protocol,
-  screen,
   session,
   shell,
-  webContents as webContentsModule,
-  type WebContents,
 } from "electron";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -22,7 +18,6 @@ import {
   getPref,
   setPref,
   getTerminalMode,
-  type WindowState,
 } from "./config";
 import { registerIpcHandlers, setMainWindow } from "./ipc";
 import { registerCanvasRpc } from "./canvas-rpc";
@@ -45,6 +40,13 @@ import {
 } from "./analytics";
 import { stopImageWorker } from "./image-service";
 import { installCli } from "./cli-installer";
+import { initAppMenu, buildAppMenu, sendShortcut } from "./app-menu";
+import { registerToggleShortcuts, isBrowserTileWebview } from "./shortcuts";
+import {
+  createMainWindow,
+  getPreloadPath,
+  getRendererURL,
+} from "./window-manager";
 
 // macOS apps launched from Finder don't inherit the user's shell
 // LANG, so child processes (tmux, shells) default to ASCII.
@@ -88,7 +90,6 @@ if (savedTheme === "light" || savedTheme === "dark") {
 } else {
   nativeTheme.themeSource = "system";
 }
-let globalZoomLevel = 0;
 
 if (!app.isPackaged) {
   // Vite dev uses a relaxed renderer policy for HMR; suppress Electron's
@@ -115,379 +116,10 @@ if (app.isPackaged && process.platform === "darwin") {
   }
 }
 
-const DEFAULT_STATE: WindowState = {
-  x: 0,
-  y: 0,
-  width: 1200,
-  height: 800,
-};
+// Initialize app-menu module with access to mainWindow
+initAppMenu(() => mainWindow);
 
-function boundsVisibleOnAnyDisplay(bounds: WindowState): boolean {
-  const displays = screen.getAllDisplays();
-  return displays.some((display) => {
-    const { x, y, width, height } = display.workArea;
-    return (
-      bounds.x < x + width &&
-      bounds.x + bounds.width > x &&
-      bounds.y < y + height &&
-      bounds.y + bounds.height > y
-    );
-  });
-}
-
-function saveWindowState(state: WindowState): void {
-  try {
-    config.window_state = state;
-    saveConfig(config);
-  } catch (err) {
-    console.error("Failed to save window state:", err);
-  }
-}
-
-let saveTimeout: ReturnType<typeof setTimeout> | null = null;
-
-function debouncedSaveWindowState(): void {
-  if (saveTimeout) clearTimeout(saveTimeout);
-  saveTimeout = setTimeout(() => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (mainWindow.isMinimized() || mainWindow.isMaximized()) return;
-    const { x, y, width, height } = mainWindow.getNormalBounds();
-    saveWindowState({ x, y, width, height });
-  }, 500);
-}
-
-function sendShortcut(action: string): void {
-  mainWindow?.webContents.send("shell:shortcut", action);
-}
-
-const cmdOrCtrl = (input: Electron.Input): boolean =>
-  input.meta || input.control;
-const shiftCmdOrCtrl = (input: Electron.Input): boolean =>
-  input.shift && (input.meta || input.control);
-const ctrlOnly = (input: Electron.Input): boolean =>
-  input.control && !input.meta;
-
-interface ShortcutEntry {
-  modifier: (input: Electron.Input) => boolean;
-  action: string;
-}
-
-const TOGGLE_SHORTCUTS: Record<string, ShortcutEntry> = {
-  Backslash: { modifier: cmdOrCtrl, action: "toggle-nav" },
-  Backquote: { modifier: cmdOrCtrl, action: "toggle-terminal-list" },
-  Comma: { modifier: cmdOrCtrl, action: "toggle-settings" },
-  KeyO: { modifier: shiftCmdOrCtrl, action: "add-workspace" },
-  KeyK: { modifier: cmdOrCtrl, action: "focus-search" },
-  KeyN: { modifier: cmdOrCtrl, action: "new-tile" },
-  KeyW: { modifier: cmdOrCtrl, action: "close-tile" },
-};
-
-const TOGGLE_SHORTCUT_KEYS: Record<string, ShortcutEntry> = {
-  "\\": TOGGLE_SHORTCUTS.Backslash!,
-  "`": TOGGLE_SHORTCUTS.Backquote!,
-  ",": TOGGLE_SHORTCUTS.Comma!,
-  o: TOGGLE_SHORTCUTS.KeyO!,
-  k: TOGGLE_SHORTCUTS.KeyK!,
-  n: TOGGLE_SHORTCUTS.KeyN!,
-  w: TOGGLE_SHORTCUTS.KeyW!,
-};
-
-function normalizeShortcutKey(key: string | undefined): string | null {
-  if (!key) return null;
-  return key.length === 1 ? key.toLowerCase() : key;
-}
-
-function resolveToggleShortcut(
-  input: Electron.Input,
-): ShortcutEntry | undefined {
-  const shortcut = TOGGLE_SHORTCUTS[input.code];
-  if (shortcut) return shortcut;
-  const normalizedKey = normalizeShortcutKey(input.key);
-  return normalizedKey
-    ? TOGGLE_SHORTCUT_KEYS[normalizedKey]
-    : undefined;
-}
-
-function attachShortcutListener(target: WebContents): void {
-  target.on("before-input-event", (event, input) => {
-    if (input.type !== "keyDown") return;
-
-    const toggle = resolveToggleShortcut(input);
-    if (toggle && toggle.modifier(input)) {
-      event.preventDefault();
-      if (!input.isAutoRepeat) sendShortcut(toggle.action);
-    }
-  });
-}
-
-function isBrowserTileWebview(wc: WebContents): boolean {
-  try {
-    return wc.session === session.fromPartition("persist:browser");
-  } catch {
-    return false;
-  }
-}
-
-function attachBrowserShortcuts(
-  wc: WebContents,
-  hostWindow: BrowserWindow,
-): void {
-  wc.on("before-input-event", (event, input) => {
-    if (input.type !== "keyDown") return;
-    const cmd = input.meta || input.control;
-    if (!cmd) {
-      if (input.key === "Escape" && wc.isLoading()) {
-        event.preventDefault();
-        wc.stop();
-      }
-      return;
-    }
-
-    if (input.code === "KeyL" || input.key === "l") {
-      event.preventDefault();
-      hostWindow.webContents.send(
-        "browser-tile:focus-url", wc.id,
-      );
-    } else if (input.code === "BracketLeft" || input.key === "[") {
-      event.preventDefault();
-      if (wc.canGoBack()) wc.goBack();
-    } else if (input.code === "BracketRight" || input.key === "]") {
-      event.preventDefault();
-      if (wc.canGoForward()) wc.goForward();
-    } else if (input.code === "KeyR" || input.key === "r") {
-      event.preventDefault();
-      wc.reload();
-    }
-  });
-}
-
-function registerToggleShortcuts(win: BrowserWindow): void {
-  attachShortcutListener(win.webContents);
-
-  win.webContents.on("did-attach-webview", (_event, wc) => {
-    wc.once("did-finish-load", () => {
-      attachShortcutListener(wc);
-      if (isBrowserTileWebview(wc)) {
-        attachBrowserShortcuts(wc, win);
-      }
-      if (globalZoomLevel !== 0) {
-        wc.setZoomLevel(globalZoomLevel);
-      }
-    });
-  });
-}
-
-function applyZoomToAll(level: number): void {
-  globalZoomLevel = level;
-  for (const wc of webContentsModule.getAllWebContents()) {
-    if (!wc.isDestroyed()) wc.setZoomLevel(level);
-  }
-}
-
-function buildAppMenu(): void {
-  const isMac = process.platform === "darwin";
-
-  const template: Electron.MenuItemConstructorOptions[] = [
-    ...(isMac
-      ? [
-          {
-            label: app.name,
-            submenu: [
-              { role: "about" as const },
-              { type: "separator" as const },
-              {
-                label: "Settings\u2026",
-                accelerator: "CommandOrControl+,",
-                registerAccelerator: false,
-                click: () => sendShortcut("toggle-settings"),
-              } as Electron.MenuItemConstructorOptions,
-              { type: "separator" as const },
-              { role: "services" as const },
-              { type: "separator" as const },
-              { role: "hide" as const },
-              { role: "hideOthers" as const },
-              { role: "unhide" as const },
-              { type: "separator" as const },
-              { role: "quit" as const },
-            ],
-          },
-        ]
-      : []),
-    {
-      label: "File",
-      submenu: [
-        {
-          label: "New Tile",
-          accelerator: "CommandOrControl+N",
-          registerAccelerator: false,
-          click: () => sendShortcut("new-tile"),
-        },
-        {
-          label: "Close Tile",
-          accelerator: "CommandOrControl+W",
-          registerAccelerator: false,
-          click: () => sendShortcut("close-tile"),
-        },
-        { type: "separator" },
-        {
-          label: "Open Workspace\u2026",
-          accelerator: "CommandOrControl+Shift+O",
-          registerAccelerator: false,
-          click: () => sendShortcut("add-workspace"),
-        },
-      ],
-    },
-    {
-      label: "Edit",
-      submenu: [
-        { role: "undo" },
-        { role: "redo" },
-        { type: "separator" },
-        { role: "cut" },
-        { role: "copy" },
-        { role: "paste" },
-        { role: "selectAll" },
-        { type: "separator" },
-        {
-          label: "Find",
-          accelerator: "CommandOrControl+K",
-          registerAccelerator: false,
-          click: () => sendShortcut("focus-search"),
-        },
-      ],
-    },
-    {
-      label: "View",
-      submenu: [
-        {
-          label: "Toggle Navigator",
-          accelerator: "CommandOrControl+\\",
-          registerAccelerator: false,
-          click: () => sendShortcut("toggle-nav"),
-        },
-        {
-          label: "Toggle Terminal List",
-          accelerator: "CommandOrControl+`",
-          registerAccelerator: false,
-          click: () => sendShortcut("toggle-terminal-list"),
-        },
-        { type: "separator" },
-        {
-          label: "Zoom In",
-          accelerator: "CommandOrControl+=",
-          click: () => applyZoomToAll(globalZoomLevel + 0.25),
-        },
-        {
-          label: "Zoom Out",
-          accelerator: "CommandOrControl+-",
-          click: () => applyZoomToAll(globalZoomLevel - 0.25),
-        },
-        {
-          label: "Actual Size",
-          accelerator: "CommandOrControl+0",
-          click: () => applyZoomToAll(0),
-        },
-        { type: "separator" },
-        { role: "toggleDevTools" },
-        {
-          label: "Toggle Full Screen",
-          accelerator: "Ctrl+Cmd+F",
-          click: (_, win) => win?.setFullScreen(!win.isFullScreen()),
-        },
-      ],
-    },
-    {
-      label: "Window",
-      submenu: [
-        { role: "minimize" },
-        { role: "zoom" },
-        ...(isMac
-          ? [
-              { type: "separator" as const },
-              { role: "front" as const },
-            ]
-          : [{ role: "close" as const }]),
-      ],
-    },
-  ];
-
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-}
-
-function getPreloadPath(name: string): string {
-  return join(__dirname, `../preload/${name}.js`);
-}
-
-function getRendererURL(name: string): string {
-  if (!app.isPackaged && process.env["ELECTRON_RENDERER_URL"]) {
-    return `${process.env["ELECTRON_RENDERER_URL"]}/${name}/index.html`;
-  }
-  return pathToFileURL(
-    join(__dirname, `../renderer/${name}/index.html`),
-  ).href;
-}
-
-function createWindow(): void {
-  const saved = config.window_state;
-  const useSaved =
-    saved !== null &&
-    (saved.isMaximized || boundsVisibleOnAnyDisplay(saved));
-  const state = useSaved ? saved : DEFAULT_STATE;
-
-  const isMacOS = process.platform === "darwin";
-
-  const windowOptions: Electron.BrowserWindowConstructorOptions = {
-    width: state.width,
-    height: state.height,
-    minWidth: 400,
-    minHeight: 400,
-    titleBarStyle: "hidden",
-    backgroundColor: "#000000",
-    ...(isMacOS && {
-      vibrancy: "under-window",
-      visualEffectState: "active",
-      trafficLightPosition: { x: 14, y: 12 },
-    }),
-    webPreferences: {
-      preload: getPreloadPath("shell"),
-      contextIsolation: true,
-      sandbox: true,
-      webviewTag: true,
-    },
-  };
-
-  if (useSaved) {
-    windowOptions.x = state.x;
-    windowOptions.y = state.y;
-  }
-
-  mainWindow = new BrowserWindow(windowOptions);
-
-  mainWindow.webContents.openDevTools();
-
-  if (state.isMaximized) {
-    mainWindow.maximize();
-  }
-
-  mainWindow.on("move", debouncedSaveWindowState);
-  mainWindow.on("resize", debouncedSaveWindowState);
-  mainWindow.on("close", () => {
-    if (saveTimeout) clearTimeout(saveTimeout);
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    const { x, y, width, height } = mainWindow.getNormalBounds();
-    saveWindowState({
-      x,
-      y,
-      width,
-      height,
-      isMaximized: mainWindow.isMaximized(),
-    });
-  });
-  mainWindow.loadURL(getRendererURL("shell"));
-
-  setMainWindow(mainWindow);
-  registerCanvasRpc(mainWindow);
-}
+// ── IPC handlers ──────────────────────────────────────────────────────
 
 ipcMain.handle(
   "analytics:get-device-id",
@@ -634,6 +266,8 @@ ipcMain.on(
 ipcMain.on("settings:close", () => setSettingsOpen(false));
 ipcMain.on("settings:toggle", () => setSettingsOpen(!settingsOpen));
 
+// ── Helper functions ──────────────────────────────────────────────────
+
 function sendLoadingDone(): void {
   mainWindow?.webContents.send("shell:loading-done");
 }
@@ -648,6 +282,8 @@ async function shutdownBackgroundServices(): Promise<void> {
   stopJsonRpcServer();
   stopImageWorker();
 }
+
+// ── App events & protocol ─────────────────────────────────────────────
 
 app.on("open-file", (event, path) => {
   event.preventDefault();
@@ -712,6 +348,8 @@ app.on("web-contents-created", (_event, contents) => {
   });
 });
 
+// ── App lifecycle ─────────────────────────────────────────────────────
+
 app.whenReady().then(async () => {
   // Set a standard Chrome user-agent on the browser tile session so sites
   // (especially Google OAuth) treat it as a real browser, not an embedded webview.
@@ -761,13 +399,15 @@ app.whenReady().then(async () => {
   }
 
   buildAppMenu();
-  createWindow();
-  registerToggleShortcuts(mainWindow!);
+  mainWindow = createMainWindow(config);
+  setMainWindow(mainWindow);
+  registerCanvasRpc(mainWindow);
+  registerToggleShortcuts(mainWindow);
 
   initMainAnalytics();
   trackEvent("app_launched");
 
-  mainWindow!.webContents.on("did-finish-load", () => {
+  mainWindow.webContents.on("did-finish-load", () => {
     sendLoadingDone();
     if (pendingFilePath) {
       mainWindow!.webContents.send(

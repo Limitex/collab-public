@@ -139,8 +139,8 @@ export function registerIpcHandlers(config: AppConfig): void {
     getActiveWorkspacePath: () =>
       activeWorkspacePath() || null,
     getWorkspaceConfig: (path: string) =>
-      getWorkspaceConfig(path) as any,
-    fileFilter: () => fileFilterRef.current as any,
+      getWorkspaceConfig(path),
+    fileFilter: () => fileFilterRef.current,
     forwardToWebview,
     trackEvent,
   };

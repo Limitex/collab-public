@@ -9,6 +9,7 @@ target/
 *.tsbuildinfo
 package-lock.json
 bun.lock
+bun.lockb
 .DS_Store
 Thumbs.db
 

@@ -103,6 +103,7 @@ type AgentEvent =
 export interface CollabApi {
   // Config
   getConfig: () => Promise<AppConfig>;
+  getAppVersion: () => Promise<string>;
   getDeviceId: () => Promise<string>;
   getPref: (key: string) => Promise<unknown>;
   setPref: (key: string, value: unknown) => Promise<void>;
@@ -238,6 +239,7 @@ export interface CollabApi {
 
   // Navigation
   openInTerminal: (path: string) => void;
+  revealInFinder: (path: string) => void;
   createGraphTile: (folderPath: string) => void;
   runInTerminal: (command: string) => void;
   onRunInTerminal: (cb: RunInTerminalCb) => void;
@@ -250,6 +252,13 @@ export interface CollabApi {
   onNavDragActive: (
     cb: (active: boolean) => void,
   ) => Unsubscribe;
+
+  // Integrations
+  getAgents: () => Promise<unknown[]>;
+  installSkill: (agentId: string) => Promise<void>;
+  uninstallSkill: (agentId: string) => Promise<void>;
+  hasOfferedPlugin: () => Promise<boolean>;
+  markPluginOffered: () => Promise<void>;
 
   // Settings
   openFolder: () => Promise<string | null>;
@@ -289,6 +298,9 @@ export interface CollabApi {
   onWorkspaceChanged: (
     cb: (workspacePath: string) => void,
   ) => Unsubscribe;
+  onWorkroomChanged: (
+    cb: (path: string) => void,
+  ) => Unsubscribe;
   onWikilinksUpdated: (
     cb: (paths: string[]) => void,
   ) => Unsubscribe;
@@ -303,7 +315,6 @@ export interface CollabApi {
   // Auto-updater
   updateGetStatus: () => Promise<UpdateState>;
   updateCheck: () => Promise<UpdateState>;
-  updateDownload: () => Promise<UpdateState>;
   updateInstall: () => void;
   onUpdateStatus: (
     cb: (state: UpdateState) => void,
@@ -326,6 +337,9 @@ export interface CollabApi {
 
   // Canvas pinch forwarding
   forwardPinch: (deltaY: number) => void;
+
+  // Generic webview → shell renderer communication
+  sendToHost: (channel: string, ...args: unknown[]) => void;
 }
 
 declare global {

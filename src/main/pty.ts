@@ -1,63 +1,96 @@
-import * as pty from "node-pty";
+// src/main/pty.ts
+// Thin facade that delegates to pty-tmux / pty-sidecar based on config.
+// The public API is unchanged — other modules import from ./pty.
+
 import * as os from "os";
-import * as fs from "node:fs";
-import * as path from "node:path";
-import * as net from "node:net";
 import * as crypto from "crypto";
 import { type IDisposable } from "node-pty";
+import type * as pty from "node-pty";
 import {
-  getTmuxBin,
   getTerminfoDir,
-  getSocketName,
-  tmuxExec,
-  tmuxSessionName,
-  writeSessionMeta,
   readSessionMeta,
-  deleteSessionMeta,
-  SESSION_DIR,
+  tmuxExec,
   type SessionMeta,
 } from "./tmux";
-import { getTerminalMode, loadConfig, getPref, type TerminalMode } from "./config";
-import { SidecarClient } from "./sidecar/client";
 import {
-  SIDECAR_SOCKET_PATH,
-  SIDECAR_PID_PATH,
-  SIDECAR_VERSION,
-  type PidFileData,
-} from "./sidecar/protocol";
+  getTerminalMode,
+  loadConfig,
+  getPref,
+  type TerminalMode,
+} from "./config";
 
-function terminalMode(): TerminalMode {
-  return getTerminalMode();
-}
+// Sub-modules
+import {
+  createTmuxSession,
+  reconnectTmuxSession,
+  writeTmuxSession,
+  sendTmuxRawKeys,
+  resizeTmuxSession,
+  killTmuxSession,
+  getTmuxForegroundProcess,
+  discoverTmuxSessions,
+  cleanDetachedTmuxSessions,
+  verifyTmuxAvailable as _verifyTmuxAvailable,
+} from "./pty-tmux";
 
-interface PtySession {
+import {
+  ensureSidecar as _ensureSidecar,
+  createSidecarSession,
+  reconnectSidecarSession,
+  writeSidecarSession,
+  resizeSidecarSession,
+  killSidecarSession,
+  getSidecarForegroundProcess,
+  discoverSidecarSessions,
+  destroySidecarState,
+} from "./pty-sidecar";
+
+import {
+  DEFAULT_COLS,
+  DEFAULT_ROWS,
+  PTY_KILL_TIMEOUT_MS,
+  STATUS_DEBOUNCE_MS,
+} from "./pty-constants";
+
+// ---------------------------------------------------------------------------
+// Shared types re-exported so sub-modules can import them
+// ---------------------------------------------------------------------------
+
+export interface PtySession {
   pty: pty.IPty;
   shell: string;
   disposables: IDisposable[];
 }
 
+export type SendToSenderFn = (
+  senderWebContentsId: number | undefined,
+  channel: string,
+  payload: unknown,
+) => void;
+
+export type SendToMainWindowFn = (
+  channel: string,
+  payload: unknown,
+) => void;
+
+// ---------------------------------------------------------------------------
+// Shared state
+// ---------------------------------------------------------------------------
+
 const sessions = new Map<string, PtySession>();
 let shuttingDown = false;
 
-let sidecarClient: SidecarClient | null = null;
-
-/** Map of sessionId -> data socket for sidecar sessions. */
-const dataSockets = new Map<string, net.Socket>();
-
-/**
- * Track which sessions are sidecar-managed. Sidecar sessions never
- * touch the `sessions` Map (which holds IPty objects).
- */
-const sidecarSessionIds = new Set<string>();
-
-function getSidecarClient(): SidecarClient {
-  if (!sidecarClient) throw new Error("Sidecar client not initialized");
-  return sidecarClient;
+function terminalMode(): TerminalMode {
+  return getTerminalMode();
 }
 
 export function setShuttingDown(value: boolean): void {
   shuttingDown = value;
 }
+
+// ---------------------------------------------------------------------------
+// Electron helpers
+// ---------------------------------------------------------------------------
 
 function getWebContents(): typeof import("electron").webContents | null {
   try {
@@ -80,6 +113,20 @@ function sendToSender(
     sender.send(channel, payload);
   }
 }
+
+function sendToMainWindow(channel: string, payload: unknown): void {
+  const { BrowserWindow } = require("electron");
+  const wins = BrowserWindow.getAllWindows();
+  for (const win of wins) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Shell / env helpers (shared by both backends)
+// ---------------------------------------------------------------------------
 
 function parseShellEnv(raw: string): Record<string, string> {
   const result: Record<string, string> = {};
@@ -139,628 +186,12 @@ function getShellConfig(): { shell: string; args: string[] } {
   return { shell, args };
 }
 
-export async function ensureSidecar(): Promise<void> {
-  if (sidecarClient) {
-    try {
-      await sidecarClient.ping();
-      return;
-    } catch {
-      sidecarClient.disconnect();
-      sidecarClient = null;
-    }
-  }
-
-  let needsSpawn = false;
-  try {
-    const pidRaw = fs.readFileSync(SIDECAR_PID_PATH, "utf-8");
-    const pidData = JSON.parse(pidRaw) as PidFileData;
-
-    const client = new SidecarClient(SIDECAR_SOCKET_PATH);
-    await client.connect();
-    const ping = await client.ping();
-
-    if (
-      ping.token !== pidData.token ||
-      ping.version !== SIDECAR_VERSION
-    ) {
-      try { await client.shutdownSidecar(); } catch {}
-      client.disconnect();
-      needsSpawn = true;
-    } else {
-      sidecarClient = client;
-    }
-  } catch {
-    needsSpawn = true;
-  }
-
-  if (needsSpawn) {
-    await spawnSidecar();
-  }
-
-  if (sidecarClient) {
-    sidecarClient.onNotification((method, params) => {
-      if (method === "session.exited") {
-        const { sessionId, exitCode } = params as {
-          sessionId: string;
-          exitCode: number;
-        };
-        dataSockets.get(sessionId)?.destroy();
-        dataSockets.delete(sessionId);
-        deleteSessionMeta(sessionId);
-        sendToMainWindow("pty:exit", { sessionId, exitCode });
-      }
-    });
-  }
-}
-
-async function spawnSidecar(): Promise<void> {
-  try { fs.unlinkSync(SIDECAR_SOCKET_PATH); } catch {}
-  try { fs.unlinkSync(SIDECAR_PID_PATH); } catch {}
-
-  const token = crypto.randomBytes(16).toString("hex");
-
-  let app: typeof import("electron").app | undefined;
-  try { app = require("electron").app; } catch {}
-  if (!app) throw new Error("Cannot spawn sidecar outside Electron");
-
-  const sidecarPath = app.isPackaged
-    ? path.join(
-        process.resourcesPath,
-        "app.asar",
-        "out",
-        "main",
-        "pty-sidecar.js",
-      )
-    : path.join(__dirname, "pty-sidecar.js");
-
-  const child = require("node:child_process").spawn(
-    process.execPath,
-    [sidecarPath, "--token", token],
-    {
-      detached: true,
-      stdio: "ignore",
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-    },
-  );
-  child.unref();
-
-  const maxWait = 5000;
-  const interval = 100;
-  let waited = 0;
-  while (waited < maxWait) {
-    await new Promise((r) => setTimeout(r, interval));
-    waited += interval;
-    try {
-      const client = new SidecarClient(SIDECAR_SOCKET_PATH);
-      await client.connect();
-      const ping = await client.ping();
-      if (ping.token === token) {
-        sidecarClient = client;
-        return;
-      }
-      client.disconnect();
-    } catch {
-      // Not ready yet
-    }
-  }
-  throw new Error("Sidecar failed to start within timeout");
-}
-
-function attachClient(
-  sessionId: string,
-  cols: number,
-  rows: number,
-  senderWebContentsId?: number,
-): pty.IPty {
-  const tmuxBin = getTmuxBin();
-  const name = tmuxSessionName(sessionId);
-
-  const ptyProcess = pty.spawn(
-    tmuxBin,
-    ["-L", getSocketName(), "-u", "attach-session", "-t", name],
-    { name: "xterm-256color", cols, rows, env: utf8Env() },
-  );
-
-  const disposables: IDisposable[] = [];
-
-  disposables.push(
-    ptyProcess.onData((data: string) => {
-      sendToSender(
-        senderWebContentsId,
-        "pty:data",
-        { sessionId, data },
-      );
-      scheduleForegroundCheck(sessionId);
-    }),
-  );
-
-  disposables.push(
-    ptyProcess.onExit(() => {
-      if (shuttingDown) {
-        sessions.delete(sessionId);
-        return;
-      }
-      try {
-        tmuxExec("has-session", "-t", name);
-      } catch {
-        deleteSessionMeta(sessionId);
-        sendToSender(
-          senderWebContentsId,
-          "pty:exit",
-          { sessionId, exitCode: 0 },
-        );
-        // Also notify the shell BrowserWindow for terminal list cleanup
-        sendToMainWindow("pty:exit", { sessionId, exitCode: 0 });
-      }
-      sessions.delete(sessionId);
-    }),
-  );
-
-  sessions.set(sessionId, {
-    pty: ptyProcess,
-    shell: "",
-    disposables,
-  });
-
-  return ptyProcess;
-}
-
-export async function createSession(
-  cwd?: string,
-  senderWebContentsId?: number,
-  cols?: number,
-  rows?: number,
-): Promise<{ sessionId: string; shell: string }> {
-  const sessionId = crypto.randomBytes(8).toString("hex");
-  const { shell, args: shellArgs } = getShellConfig();
-  const resolvedCwd = cwd || os.homedir();
-  const c = cols || 80;
-  const r = rows || 24;
-
-  const mode = terminalMode();
-
-  if (mode === "sidecar") {
-    await ensureSidecar();
-    const client = getSidecarClient();
-    const shellCmd = shellArgs.length > 0
-      ? `${shell} ${shellArgs.join(" ")}`
-      : shell;
-    const { sessionId: sid, socketPath } =
-      await client.createSession({
-        shell: shellCmd,
-        cwd: resolvedCwd,
-        cols: c,
-        rows: r,
-        env: utf8Env(),
-      });
-
-    const dataSock = await client.attachDataSocket(
-      socketPath,
-      (data) => {
-        sendToSender(senderWebContentsId, "pty:data", {
-          sessionId: sid,
-          data,
-        });
-        scheduleForegroundCheck(sid);
-      },
-    );
-    dataSockets.set(sid, dataSock);
-
-    writeSessionMeta(sid, {
-      shell,
-      cwd: resolvedCwd,
-      createdAt: new Date().toISOString(),
-      backend: "sidecar",
-    });
-
-    sidecarSessionIds.add(sid);
-    return { sessionId: sid, shell };
-  }
-
-  const name = tmuxSessionName(sessionId);
-
-  const tmuxNewArgs: string[] = [
-    "new-session", "-d",
-    "-s", name,
-    "-c", resolvedCwd,
-    "-x", String(c),
-    "-y", String(r),
-  ];
-  if (shellArgs.length > 0) {
-    tmuxNewArgs.push(shell, ...shellArgs);
-  }
-  tmuxExec(...tmuxNewArgs as [string, ...string[]]);
-
-  tmuxExec(
-    "set-environment", "-t", name,
-    "COLLAB_PTY_SESSION_ID", sessionId,
-  );
-  tmuxExec(
-    "set-environment", "-t", name,
-    "SHELL", shell,
-  );
-
-  // Apply user-defined environment variables to tmux session
-  const config = loadConfig();
-  const shellEnvRaw = getPref(config, "shellEnv");
-  if (typeof shellEnvRaw === "string" && shellEnvRaw.trim()) {
-    const userEnv = parseShellEnv(shellEnvRaw);
-    for (const [key, value] of Object.entries(userEnv)) {
-      tmuxExec("set-environment", "-t", name, key, value);
-    }
-  }
-
-  attachClient(sessionId, c, r, senderWebContentsId);
-
-  writeSessionMeta(sessionId, {
-    shell,
-    cwd: resolvedCwd,
-    createdAt: new Date().toISOString(),
-    backend: "tmux",
-  });
-
-  const session = sessions.get(sessionId)!;
-  session.shell = shell;
-
-  return { sessionId, shell };
-}
-
-function stripTrailingBlanks(text: string): string {
-  const lines = text.split("\n");
-  let end = lines.length;
-  while (end > 0 && lines[end - 1]!.trim() === "") {
-    end--;
-  }
-  return lines.slice(0, end).join("\n");
-}
-
-export async function reconnectSession(
-  sessionId: string,
-  cols: number,
-  rows: number,
-  senderWebContentsId: number,
-): Promise<{
-  sessionId: string;
-  shell: string;
-  meta: SessionMeta | null;
-  scrollback: string;
-  mode: "tmux" | "sidecar";
-}> {
-  // Route based on the backend that originally created this session.
-  // Sessions without a backend field are legacy tmux sessions.
-  const meta = readSessionMeta(sessionId);
-  const backend = meta?.backend ?? "tmux";
-
-  if (backend === "sidecar") {
-    await ensureSidecar();
-    const client = getSidecarClient();
-    const { socketPath } = await client.reconnectSession(
-      sessionId, cols, rows,
-    );
-
-    const dataSock = await client.attachDataSocket(
-      socketPath,
-      (data) => {
-        sendToSender(senderWebContentsId, "pty:data", {
-          sessionId,
-          data,
-        });
-        scheduleForegroundCheck(sessionId);
-      },
-    );
-
-    dataSockets.get(sessionId)?.destroy();
-    dataSockets.set(sessionId, dataSock);
-
-    const shell = meta?.shell || process.env.SHELL || "/bin/zsh";
-    sidecarSessionIds.add(sessionId);
-
-    return {
-      sessionId, shell, meta, scrollback: "", mode: "sidecar",
-    };
-  }
-
-  const name = tmuxSessionName(sessionId);
-
-  try {
-    tmuxExec("has-session", "-t", name);
-  } catch {
-    deleteSessionMeta(sessionId);
-    throw new Error(`tmux session ${name} not found`);
-  }
-
-  let scrollback = "";
-  try {
-    const raw = tmuxExec(
-      "capture-pane", "-t", name,
-      "-p", "-e", "-S", "-200000",
-    );
-    scrollback = stripTrailingBlanks(raw);
-  } catch {
-    // Proceed without scrollback
-  }
-
-  attachClient(sessionId, cols, rows, senderWebContentsId);
-
-  try {
-    tmuxExec(
-      "resize-window", "-t", name,
-      "-x", String(cols), "-y", String(rows),
-    );
-  } catch {
-    // Non-fatal
-  }
-
-  const session = sessions.get(sessionId)!;
-  session.shell =
-    meta?.shell || process.env.SHELL || "/bin/zsh";
-
-  return {
-    sessionId, shell: session.shell, meta, scrollback, mode: "tmux",
-  };
-}
-
-export function writeToSession(
-  sessionId: string,
-  data: string,
-): void {
-  const dataSock = dataSockets.get(sessionId);
-  if (dataSock && !dataSock.destroyed) {
-    dataSock.write(data);
-    return;
-  }
-  const session = sessions.get(sessionId);
-  if (!session) return;
-  session.pty.write(data);
-}
-
-export function sendRawKeys(
-  sessionId: string,
-  data: string,
-): void {
-  if (terminalMode() !== "tmux") {
-    writeToSession(sessionId, data);
-    return;
-  }
-  const name = tmuxSessionName(sessionId);
-  tmuxExec("send-keys", "-l", "-t", name, data);
-}
-
-export async function resizeSession(
-  sessionId: string,
-  cols: number,
-  rows: number,
-): Promise<void> {
-  const mode = terminalMode();
-
-  if (mode === "sidecar") {
-    const client = getSidecarClient();
-    await client.resizeSession(sessionId, cols, rows);
-    return;
-  }
-
-  const session = sessions.get(sessionId);
-  if (!session) return;
-  session.pty.resize(cols, rows);
-
-  if (mode === "tmux") {
-    const name = tmuxSessionName(sessionId);
-    try {
-      tmuxExec(
-        "resize-window", "-t", name,
-        "-x", String(cols), "-y", String(rows),
-      );
-    } catch {
-      // Non-fatal
-    }
-  }
-}
-
-export async function killSession(
-  sessionId: string,
-): Promise<void> {
-  clearForegroundCache(sessionId);
-  const mode = terminalMode();
-
-  if (mode === "sidecar") {
-    dataSockets.get(sessionId)?.destroy();
-    dataSockets.delete(sessionId);
-    try {
-      const client = getSidecarClient();
-      await client.killSession(sessionId);
-    } catch {
-      // Session may already be dead
-    }
-    sidecarSessionIds.delete(sessionId);
-    deleteSessionMeta(sessionId);
-    return;
-  }
-
-  const session = sessions.get(sessionId);
-  if (session) {
-    for (const d of session.disposables) d.dispose();
-    session.pty.kill();
-    sessions.delete(sessionId);
-  }
-
-  const name = tmuxSessionName(sessionId);
-  try {
-    tmuxExec("kill-session", "-t", name);
-  } catch {
-    // Session may already be dead
-  }
-
-  deleteSessionMeta(sessionId);
-}
-
-export function listSessions(): string[] {
-  return [...sessions.keys()];
-}
-
-export function killAll(): void {
-  shuttingDown = true;
-  for (const [, sock] of dataSockets) {
-    sock.destroy();
-  }
-  dataSockets.clear();
-  sidecarSessionIds.clear();
-  for (const [, session] of sessions) {
-    for (const d of session.disposables) d.dispose();
-    session.pty.kill();
-  }
-  sessions.clear();
-}
-
-const KILL_ALL_TIMEOUT_MS = 2000;
-
-export function killAllAndWait(): Promise<void> {
-  shuttingDown = true;
-  if (sessions.size === 0) return Promise.resolve();
-
-  const pending: Promise<void>[] = [];
-  for (const [id, session] of sessions) {
-    pending.push(
-      new Promise<void>((resolve) => {
-        session.pty.onExit(() => resolve());
-      }),
-    );
-    for (const d of session.disposables) d.dispose();
-    session.pty.kill();
-    sessions.delete(id);
-  }
-
-  const timeout = new Promise<void>((resolve) =>
-    setTimeout(resolve, KILL_ALL_TIMEOUT_MS),
-  );
-
-  return Promise.race([
-    Promise.all(pending).then(() => {}),
-    timeout,
-  ]);
-}
-
-export function destroyAll(): void {
-  killAll();
-  if (terminalMode() === "tmux") {
-    try {
-      tmuxExec("kill-server");
-    } catch {
-      // Server may not be running
-    }
-  }
-}
-
-export interface DiscoveredSession {
-  sessionId: string;
-  meta: SessionMeta;
-}
-
-export async function discoverSessions(): Promise<DiscoveredSession[]> {
-  const mode = terminalMode();
-
-  if (mode === "sidecar") {
-    try {
-      const client = getSidecarClient();
-      const list = await client.listSessions();
-      return list.map((s) => ({
-        sessionId: s.sessionId,
-        meta: {
-          shell: s.shell,
-          cwd: s.cwd,
-          createdAt: s.createdAt,
-        },
-      }));
-    } catch {
-      return [];
-    }
-  }
-
-  let tmuxNames: string[];
-  try {
-    const raw = tmuxExec(
-      "list-sessions", "-F", "#{session_name}",
-    );
-    tmuxNames = raw.split("\n").filter(Boolean);
-  } catch {
-    tmuxNames = [];
-  }
-
-  const tmuxSet = new Set(tmuxNames);
-  const result: DiscoveredSession[] = [];
-
-  let metaFiles: string[];
-  try {
-    metaFiles = fs
-      .readdirSync(SESSION_DIR)
-      .filter((f) => f.endsWith(".json"));
-  } catch {
-    metaFiles = [];
-  }
-
-  for (const file of metaFiles) {
-    const sessionId = file.replace(".json", "");
-    const name = tmuxSessionName(sessionId);
-
-    if (tmuxSet.has(name)) {
-      const meta = readSessionMeta(sessionId);
-      if (meta) {
-        result.push({ sessionId, meta });
-      }
-      tmuxSet.delete(name);
-    } else {
-      deleteSessionMeta(sessionId);
-    }
-  }
-
-  for (const orphan of tmuxSet) {
-    if (orphan.startsWith("collab-")) {
-      try {
-        tmuxExec("kill-session", "-t", orphan);
-      } catch {
-        // Already dead
-      }
-    }
-  }
-
-  return result;
-}
-
-export async function getForegroundProcess(
-  sessionId: string,
-): Promise<string | null> {
-  if (terminalMode() === "sidecar") {
-    try {
-      const client = getSidecarClient();
-      return await client.getForeground(sessionId);
-    } catch {
-      return null;
-    }
-  }
-
-  const name = tmuxSessionName(sessionId);
-  try {
-    return tmuxExec(
-      "display-message", "-t", name,
-      "-p", "#{pane_current_command}",
-    );
-  } catch {
-    return null;
-  }
-}
+// ---------------------------------------------------------------------------
+// Foreground-process status tracking
+// ---------------------------------------------------------------------------
 
 const lastForeground = new Map<string, string>();
 const statusTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const STATUS_DEBOUNCE_MS = 500;
-
-function sendToMainWindow(channel: string, payload: unknown): void {
-  const { BrowserWindow } = require("electron");
-  const wins = BrowserWindow.getAllWindows();
-  for (const win of wins) {
-    if (!win.isDestroyed()) {
-      win.webContents.send(channel, payload);
-    }
-  }
-}
 
 export function scheduleForegroundCheck(sessionId: string): void {
   const existing = statusTimers.get(sessionId);
@@ -795,51 +226,224 @@ export function clearForegroundCache(sessionId: string): void {
   }
 }
 
-function getAttachedSessionNames(): Set<string> {
-  try {
-    const raw = tmuxExec(
-      "list-sessions", "-F",
-      "#{session_name}:#{session_attached}",
+// ---------------------------------------------------------------------------
+// Public API — delegates to the appropriate backend
+// ---------------------------------------------------------------------------
+
+export async function ensureSidecar(): Promise<void> {
+  return _ensureSidecar(sendToMainWindow);
+}
+
+export async function createSession(
+  cwd?: string,
+  senderWebContentsId?: number,
+  cols?: number,
+  rows?: number,
+): Promise<{ sessionId: string; shell: string }> {
+  const sessionId = crypto.randomBytes(8).toString("hex");
+  const { shell, args: shellArgs } = getShellConfig();
+  const resolvedCwd = cwd || os.homedir();
+  const c = cols || DEFAULT_COLS;
+  const r = rows || DEFAULT_ROWS;
+
+  const mode = terminalMode();
+
+  if (mode === "sidecar") {
+    return createSidecarSession(
+      shell,
+      shellArgs,
+      resolvedCwd,
+      c,
+      r,
+      utf8Env(),
+      sendToSender,
+      scheduleForegroundCheck,
+      sendToMainWindow,
+      senderWebContentsId,
     );
-    const attached = new Set<string>();
-    for (const line of raw.split("\n").filter(Boolean)) {
-      const sep = line.lastIndexOf(":");
-      const name = line.slice(0, sep);
-      const count = parseInt(line.slice(sep + 1), 10);
-      if (count > 0) attached.add(name);
-    }
-    return attached;
-  } catch {
-    return new Set();
   }
+
+  return createTmuxSession(
+    sessionId,
+    shell,
+    shellArgs,
+    resolvedCwd,
+    c,
+    r,
+    sessions,
+    utf8Env(),
+    () => shuttingDown,
+    sendToSender,
+    sendToMainWindow,
+    scheduleForegroundCheck,
+    senderWebContentsId,
+  );
+}
+
+export async function reconnectSession(
+  sessionId: string,
+  cols: number,
+  rows: number,
+  senderWebContentsId: number,
+): Promise<{
+  sessionId: string;
+  shell: string;
+  meta: SessionMeta | null;
+  scrollback: string;
+  mode: "tmux" | "sidecar";
+}> {
+  const meta = readSessionMeta(sessionId);
+  const backend = meta?.backend ?? "tmux";
+
+  if (backend === "sidecar") {
+    return reconnectSidecarSession(
+      sessionId,
+      cols,
+      rows,
+      meta,
+      sendToSender,
+      scheduleForegroundCheck,
+      sendToMainWindow,
+      senderWebContentsId,
+    );
+  }
+
+  return reconnectTmuxSession(
+    sessionId,
+    cols,
+    rows,
+    sessions,
+    utf8Env(),
+    () => shuttingDown,
+    sendToSender,
+    sendToMainWindow,
+    scheduleForegroundCheck,
+    senderWebContentsId,
+  );
+}
+
+export function writeToSession(sessionId: string, data: string): void {
+  if (writeSidecarSession(sessionId, data)) return;
+  writeTmuxSession(sessionId, data, sessions);
+}
+
+export function sendRawKeys(sessionId: string, data: string): void {
+  if (terminalMode() !== "tmux") {
+    writeToSession(sessionId, data);
+    return;
+  }
+  sendTmuxRawKeys(sessionId, data);
+}
+
+export async function resizeSession(
+  sessionId: string,
+  cols: number,
+  rows: number,
+): Promise<void> {
+  const mode = terminalMode();
+
+  if (mode === "sidecar") {
+    await resizeSidecarSession(sessionId, cols, rows);
+    return;
+  }
+
+  resizeTmuxSession(sessionId, cols, rows, sessions);
+}
+
+export async function killSession(sessionId: string): Promise<void> {
+  clearForegroundCache(sessionId);
+  const mode = terminalMode();
+
+  if (mode === "sidecar") {
+    await killSidecarSession(sessionId);
+    return;
+  }
+
+  killTmuxSession(sessionId, sessions);
+}
+
+export function listSessions(): string[] {
+  return [...sessions.keys()];
+}
+
+export function killAll(): void {
+  shuttingDown = true;
+  destroySidecarState();
+  for (const [, session] of sessions) {
+    for (const d of session.disposables) d.dispose();
+    session.pty.kill();
+  }
+  sessions.clear();
+}
+
+export function killAllAndWait(): Promise<void> {
+  shuttingDown = true;
+  if (sessions.size === 0) return Promise.resolve();
+
+  const pending: Promise<void>[] = [];
+  for (const [id, session] of sessions) {
+    pending.push(
+      new Promise<void>((resolve) => {
+        session.pty.onExit(() => resolve());
+      }),
+    );
+    for (const d of session.disposables) d.dispose();
+    session.pty.kill();
+    sessions.delete(id);
+  }
+
+  const timeout = new Promise<void>((resolve) =>
+    setTimeout(resolve, PTY_KILL_TIMEOUT_MS),
+  );
+
+  return Promise.race([Promise.all(pending).then(() => {}), timeout]);
+}
+
+export function destroyAll(): void {
+  killAll();
+  if (terminalMode() === "tmux") {
+    try {
+      tmuxExec("kill-server");
+    } catch {
+      // Server may not be running
+    }
+  }
+}
+
+export interface DiscoveredSession {
+  sessionId: string;
+  meta: SessionMeta;
+}
+
+export async function discoverSessions(): Promise<DiscoveredSession[]> {
+  const mode = terminalMode();
+
+  if (mode === "sidecar") {
+    return discoverSidecarSessions();
+  }
+
+  return discoverTmuxSessions();
+}
+
+export async function getForegroundProcess(
+  sessionId: string,
+): Promise<string | null> {
+  if (terminalMode() === "sidecar") {
+    return getSidecarForegroundProcess(sessionId);
+  }
+  return getTmuxForegroundProcess(sessionId);
 }
 
 export async function cleanDetachedSessions(
   activeSessionIds: string[],
 ): Promise<void> {
   if (terminalMode() !== "tmux") return;
-
-  const active = new Set(activeSessionIds);
-  const attached = getAttachedSessionNames();
-  const discovered = await discoverSessions();
-
-  for (const { sessionId } of discovered) {
-    if (active.has(sessionId)) continue;
-    if (attached.has(tmuxSessionName(sessionId))) continue;
-    await killSession(sessionId);
-  }
+  await cleanDetachedTmuxSessions(activeSessionIds, killSession);
 }
 
-export function verifyTmuxAvailable(): { ok: true } | { ok: false; message: string } {
+export function verifyTmuxAvailable():
+  | { ok: true }
+  | { ok: false; message: string } {
   if (terminalMode() !== "tmux") return { ok: true };
-
-  try {
-    tmuxExec("-V");
-    return { ok: true };
-  } catch (err: unknown) {
-    const message = err instanceof Error
-      ? err.message
-      : "tmux binary not found or not executable";
-    return { ok: false, message };
-  }
+  return _verifyTmuxAvailable();
 }

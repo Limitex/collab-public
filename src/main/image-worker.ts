@@ -26,7 +26,7 @@ interface Response {
 }
 
 const NATIVE_FORMATS = new Set(["png", "jpeg", "gif", "webp"]);
-const MAX_CACHE = 500;
+const IMAGE_CACHE_MAX_SIZE = 500;
 
 const cacheDir: string | null = workerData?.cacheDir ?? null;
 const memCache = new Map<string, string>();
@@ -43,7 +43,7 @@ function hashKey(path: string, size: number): string {
 }
 
 function evictIfNeeded(): void {
-  if (memCache.size <= MAX_CACHE) return;
+  if (memCache.size <= IMAGE_CACHE_MAX_SIZE) return;
   const firstKey = memCache.keys().next().value;
   if (firstKey !== undefined) {
     memCache.delete(firstKey);

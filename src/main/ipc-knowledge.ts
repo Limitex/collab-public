@@ -2,13 +2,14 @@ import { ipcMain, shell, type BrowserWindow } from "electron";
 import { extname } from "node:path";
 import * as wikilinkIndex from "./wikilink-index";
 import { buildWorkspaceGraph } from "./workspace-graph";
-import { saveWorkspaceConfig } from "./workspace-config";
+import { saveWorkspaceConfig, type WorkspaceConfig } from "./workspace-config";
+import type { FileFilter } from "./file-filter";
 
 interface IpcContext {
   mainWindow: () => BrowserWindow | null;
   getActiveWorkspacePath: () => string | null;
-  getWorkspaceConfig: (path: string) => any;
-  fileFilter: () => any | null;
+  getWorkspaceConfig: (path: string) => WorkspaceConfig;
+  fileFilter: () => FileFilter | null;
   forwardToWebview: (
     target: string,
     channel: string,

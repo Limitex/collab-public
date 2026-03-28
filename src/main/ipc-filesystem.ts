@@ -52,6 +52,8 @@ export interface IpcFilesystemContext {
   ) => void;
 }
 
+const WATCHER_DEBOUNCE_MS = 2000;
+
 const recentlyRenamedRefCounts = new Map<string, number>();
 
 export function getRecentlyRenamedRefCounts(): Map<string, number> {
@@ -68,7 +70,7 @@ function bumpRenameRefCount(oldPath: string): void {
       (recentlyRenamedRefCounts.get(oldPath) ?? 1) - 1;
     if (count <= 0) recentlyRenamedRefCounts.delete(oldPath);
     else recentlyRenamedRefCounts.set(oldPath, count);
-  }, 2000);
+  }, WATCHER_DEBOUNCE_MS);
 }
 
 export function registerFilesystemHandlers(

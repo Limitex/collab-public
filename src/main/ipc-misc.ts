@@ -11,12 +11,14 @@ import { importWebArticle } from "./import-service";
 import * as agentActivity from "./agent-activity";
 import { registerMethod } from "./json-rpc-server";
 import { DISABLE_GIT_REPLAY } from "@collab/shared/replay-types";
+import type { WorkspaceConfig } from "./workspace-config";
+import type { FileFilter } from "./file-filter";
 
 interface IpcContext {
   mainWindow: () => BrowserWindow | null;
   getActiveWorkspacePath: () => string | null;
-  getWorkspaceConfig: (path: string) => any;
-  fileFilter: () => any | null;
+  getWorkspaceConfig: (path: string) => WorkspaceConfig;
+  fileFilter: () => FileFilter | null;
   forwardToWebview: (
     target: string,
     channel: string,

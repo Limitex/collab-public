@@ -5,12 +5,20 @@ import tailwindcss from "@tailwindcss/vite";
 
 const outDir = "out";
 
+const sharedAlias = {
+  "@collab/shared": resolve(__dirname, "packages/shared/src"),
+};
+
+const rendererAlias = {
+  ...sharedAlias,
+  "@collab/theme": resolve(__dirname, "packages/theme/src"),
+  "@collab/components": resolve(__dirname, "packages/components/src"),
+};
+
 export default defineConfig({
   main: {
     resolve: {
-      alias: {
-        "@collab/shared": resolve(__dirname, "packages/shared/src"),
-      },
+      alias: sharedAlias,
     },
     build: {
       outDir: resolve(__dirname, outDir, "main"),
@@ -36,6 +44,9 @@ export default defineConfig({
     },
   },
   preload: {
+    resolve: {
+      alias: sharedAlias,
+    },
     build: {
       outDir: resolve(__dirname, outDir, "preload"),
       rollupOptions: {
@@ -54,14 +65,7 @@ export default defineConfig({
     root: resolve(__dirname, "src/renderer"),
     plugins: [react(), tailwindcss()],
     resolve: {
-      alias: {
-        "@collab/shared": resolve(__dirname, "packages/shared/src"),
-        "@collab/theme": resolve(__dirname, "packages/theme/src"),
-        "@collab/components": resolve(
-          __dirname,
-          "packages/components/src",
-        ),
-      },
+      alias: rendererAlias,
     },
     build: {
       outDir: resolve(__dirname, outDir, "renderer"),

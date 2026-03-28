@@ -118,7 +118,9 @@ export async function fsReadDir(
           const s = await stat(join(dirPath, e.name));
           createdAt = s.birthtime.toISOString();
           modifiedAt = s.mtime.toISOString();
-        } catch {}
+        } catch (err) {
+          console.debug("[files] stat failed for", join(dirPath, e.name), err);
+        }
       } else if (e.isDirectory()) {
         try {
           fileCount = await countTreeFiles(
@@ -126,7 +128,9 @@ export async function fsReadDir(
             filter,
             rootPath,
           );
-        } catch {}
+        } catch (err) {
+          console.debug("[files] countTreeFiles failed for", join(dirPath, e.name), err);
+        }
       }
       const entry: DirEntry = {
         name: e.name,

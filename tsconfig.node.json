@@ -1,4 +1,5 @@
 {
+  "extends": "./tsconfig.json",
   "compilerOptions": {
     "target": "ES2022",
     "module": "ESNext",
@@ -11,16 +12,7 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "composite": true,
-    "outDir": "out",
-    "baseUrl": ".",
-    "paths": {
-      "@collab/shared": ["packages/shared/src"],
-      "@collab/shared/*": ["packages/shared/src/*"],
-      "@collab/components": ["packages/components/src"],
-      "@collab/components/*": ["packages/components/src/*"],
-      "@collab/theme": ["packages/theme/src"],
-      "@collab/theme/*": ["packages/theme/src/*"]
-    }
+    "outDir": "out"
   },
   "include": ["src/main/**/*", "src/preload/**/*", "electron.vite.config.ts"]
 }

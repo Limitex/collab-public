@@ -1,12 +1,14 @@
 import { ipcMain, type BrowserWindow } from "electron";
 import * as canvasPersistence from "./canvas-persistence";
 import type { AppConfig } from "./config";
+import type { WorkspaceConfig } from "./workspace-config";
+import type { FileFilter } from "./file-filter";
 
 interface IpcContext {
   mainWindow: () => BrowserWindow | null;
   getActiveWorkspacePath: () => string | null;
-  getWorkspaceConfig: (path: string) => any;
-  fileFilter: () => any | null;
+  getWorkspaceConfig: (path: string) => WorkspaceConfig;
+  fileFilter: () => FileFilter | null;
   forwardToWebview: (
     target: string,
     channel: string,
