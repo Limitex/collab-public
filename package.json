@@ -47,14 +47,6 @@
 		"afterAllArtifactBuild": "scripts/fix-artifacts.cjs",
 		"extraResources": [
 			{
-				"from": "vendor/tmux/tmux",
-				"to": "tmux"
-			},
-			{
-				"from": "vendor/tmux/lib",
-				"to": "lib"
-			},
-			{
 				"from": "resources/tmux.conf",
 				"to": "tmux.conf"
 			},
@@ -74,12 +66,39 @@
 			"notarize": false,
 			"entitlements": "build/entitlements.mac.plist",
 			"entitlementsInherit": "build/entitlements.mac.plist",
+			"extraResources": [
+				{
+					"from": "vendor/tmux/tmux",
+					"to": "tmux"
+				},
+				{
+					"from": "vendor/tmux/lib",
+					"to": "lib"
+				}
+			],
 			"target": [
 				{
 					"target": "zip",
 					"arch": "arm64"
 				}
 			]
+		},
+		"linux": {
+			"target": [
+				{
+					"target": "AppImage",
+					"arch": ["x64", "arm64"]
+				},
+				{
+					"target": "deb",
+					"arch": ["x64", "arm64"]
+				}
+			],
+			"category": "Development",
+			"icon": "build/icons",
+			"desktop": {
+				"StartupWMClass": "collaborator"
+			}
 		}
 	},
 	"dependencies": {

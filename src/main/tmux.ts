@@ -34,7 +34,8 @@ function getApp(): typeof import("electron").app | null {
 
 export function getTmuxBin(): string {
   const app = getApp();
-  if (app?.isPackaged) {
+  // macOS bundles tmux in resources; Linux uses system-installed tmux
+  if (app?.isPackaged && process.platform === "darwin") {
     return path.join(process.resourcesPath, "tmux");
   }
   return "tmux";
@@ -80,9 +81,9 @@ export function tmuxExec(...args: string[]): string {
   } catch (err: unknown) {
     if (isEnoent(err)) {
       const app = getApp();
-      const hint = app?.isPackaged
+      const hint = app?.isPackaged && process.platform === "darwin"
         ? "Bundled tmux binary is missing from resources."
-        : "tmux is required for dev mode. Install it with: brew install tmux";
+        : `tmux is required. Install it with: ${process.platform === "darwin" ? "brew install tmux" : "sudo apt install tmux"}`;
       throw new Error(hint);
     }
     throw err;

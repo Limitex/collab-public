@@ -434,16 +434,20 @@ function createWindow(): void {
     (saved.isMaximized || boundsVisibleOnAnyDisplay(saved));
   const state = useSaved ? saved : DEFAULT_STATE;
 
+  const isMacOS = process.platform === "darwin";
+
   const windowOptions: Electron.BrowserWindowConstructorOptions = {
     width: state.width,
     height: state.height,
     minWidth: 400,
     minHeight: 400,
     titleBarStyle: "hidden",
-    vibrancy: "under-window",
-    visualEffectState: "active",
     backgroundColor: "#000000",
-    trafficLightPosition: { x: 14, y: 12 },
+    ...(isMacOS && {
+      vibrancy: "under-window",
+      visualEffectState: "active",
+      trafficLightPosition: { x: 14, y: 12 },
+    }),
     webPreferences: {
       preload: getPreloadPath("shell"),
       contextIsolation: true,
@@ -729,7 +733,8 @@ app.whenReady().then(async () => {
   const tmuxCheck = pty.verifyTmuxAvailable();
   if (!tmuxCheck.ok) {
     console.error("tmux check failed:", tmuxCheck.message);
-    if (!app.isPackaged) {
+    // On Linux tmux is not bundled, so always warn. On macOS, only warn in dev.
+    if (!app.isPackaged || process.platform === "linux") {
       dialog.showErrorBox(
         "tmux not found",
         `${tmuxCheck.message}\n\nThe terminal will not work until tmux is installed and on your PATH.`,
