@@ -17,7 +17,7 @@ import {
   SESSION_DIR,
   type SessionMeta,
 } from "./tmux";
-import { getTerminalMode, type TerminalMode } from "./config";
+import { getTerminalMode, loadConfig, getPref, type TerminalMode } from "./config";
 import { SidecarClient } from "./sidecar/client";
 import {
   SIDECAR_SOCKET_PATH,
@@ -81,6 +81,20 @@ function sendToSender(
   }
 }
 
+function parseShellEnv(raw: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eqIdx = trimmed.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    const value = trimmed.slice(eqIdx + 1).trim();
+    result[key] = value;
+  }
+  return result;
+}
+
 function utf8Env(): Record<string, string> {
   const env = { ...process.env } as Record<string, string>;
   if (!env.LANG || !env.LANG.includes("UTF-8")) {
@@ -90,7 +104,39 @@ function utf8Env(): Record<string, string> {
   if (terminfoDir) {
     env.TERMINFO = terminfoDir;
   }
+
+  // Merge user-defined environment variables from settings
+  try {
+    const config = loadConfig();
+    const shellEnvRaw = getPref(config, "shellEnv");
+    if (typeof shellEnvRaw === "string" && shellEnvRaw.trim()) {
+      Object.assign(env, parseShellEnv(shellEnvRaw));
+    }
+  } catch {
+    // Ignore config read errors
+  }
+
   return env;
+}
+
+function getShellConfig(): { shell: string; args: string[] } {
+  const config = loadConfig();
+  const shellPath = getPref(config, "shellPath");
+  const shellArgs = getPref(config, "shellArgs");
+
+  const shell =
+    typeof shellPath === "string" && shellPath.trim()
+      ? shellPath.trim()
+      : process.env.SHELL || "/bin/zsh";
+
+  const args: string[] = [];
+  if (typeof shellArgs === "string" && shellArgs.trim()) {
+    for (const arg of shellArgs.trim().split(/\s+/)) {
+      if (arg) args.push(arg);
+    }
+  }
+
+  return { shell, args };
 }
 
 export async function ensureSidecar(): Promise<void> {
@@ -266,7 +312,7 @@ export async function createSession(
   rows?: number,
 ): Promise<{ sessionId: string; shell: string }> {
   const sessionId = crypto.randomBytes(8).toString("hex");
-  const shell = process.env.SHELL || "/bin/zsh";
+  const { shell, args: shellArgs } = getShellConfig();
   const resolvedCwd = cwd || os.homedir();
   const c = cols || 80;
   const r = rows || 24;
@@ -276,9 +322,12 @@ export async function createSession(
   if (mode === "sidecar") {
     await ensureSidecar();
     const client = getSidecarClient();
+    const shellCmd = shellArgs.length > 0
+      ? `${shell} ${shellArgs.join(" ")}`
+      : shell;
     const { sessionId: sid, socketPath } =
       await client.createSession({
-        shell,
+        shell: shellCmd,
         cwd: resolvedCwd,
         cols: c,
         rows: r,
@@ -310,13 +359,17 @@ export async function createSession(
 
   const name = tmuxSessionName(sessionId);
 
-  tmuxExec(
+  const tmuxNewArgs: string[] = [
     "new-session", "-d",
     "-s", name,
     "-c", resolvedCwd,
     "-x", String(c),
     "-y", String(r),
-  );
+  ];
+  if (shellArgs.length > 0) {
+    tmuxNewArgs.push(shell, ...shellArgs);
+  }
+  tmuxExec(...tmuxNewArgs as [string, ...string[]]);
 
   tmuxExec(
     "set-environment", "-t", name,
@@ -326,6 +379,16 @@ export async function createSession(
     "set-environment", "-t", name,
     "SHELL", shell,
   );
+
+  // Apply user-defined environment variables to tmux session
+  const config = loadConfig();
+  const shellEnvRaw = getPref(config, "shellEnv");
+  if (typeof shellEnvRaw === "string" && shellEnvRaw.trim()) {
+    const userEnv = parseShellEnv(shellEnvRaw);
+    for (const [key, value] of Object.entries(userEnv)) {
+      tmuxExec("set-environment", "-t", name, key, value);
+    }
+  }
 
   attachClient(sessionId, c, r, senderWebContentsId);
 

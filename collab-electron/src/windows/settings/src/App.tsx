@@ -326,6 +326,9 @@ const TERMINAL_MODES: {
 
 function TerminalPane() {
   const [mode, setMode] = useState<TerminalMode>("sidecar");
+  const [shellPath, setShellPath] = useState("");
+  const [shellArgs, setShellArgs] = useState("");
+  const [shellEnv, setShellEnv] = useState("");
 
   useEffect(() => {
     api.getPref("terminalMode")
@@ -333,11 +336,48 @@ function TerminalPane() {
         if (v === "tmux" || v === "sidecar") setMode(v);
       })
       .catch(() => { });
+    api.getPref("shellPath").then((v) => {
+      if (typeof v === "string") setShellPath(v);
+    }).catch(() => { });
+    api.getPref("shellArgs").then((v) => {
+      if (typeof v === "string") setShellArgs(v);
+    }).catch(() => { });
+    api.getPref("shellEnv").then((v) => {
+      if (typeof v === "string") setShellEnv(v);
+    }).catch(() => { });
   }, []);
 
   async function handleModeChange(value: TerminalMode) {
     setMode(value);
     await api.setPref("terminalMode", value);
+  }
+
+  const shellPathTimer = useRef<ReturnType<typeof setTimeout>>();
+  const shellArgsTimer = useRef<ReturnType<typeof setTimeout>>();
+  const shellEnvTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  function handleShellPathChange(value: string) {
+    setShellPath(value);
+    clearTimeout(shellPathTimer.current);
+    shellPathTimer.current = setTimeout(() => {
+      void api.setPref("shellPath", value);
+    }, 500);
+  }
+
+  function handleShellArgsChange(value: string) {
+    setShellArgs(value);
+    clearTimeout(shellArgsTimer.current);
+    shellArgsTimer.current = setTimeout(() => {
+      void api.setPref("shellArgs", value);
+    }, 500);
+  }
+
+  function handleShellEnvChange(value: string) {
+    setShellEnv(value);
+    clearTimeout(shellEnvTimer.current);
+    shellEnvTimer.current = setTimeout(() => {
+      void api.setPref("shellEnv", value);
+    }, 500);
   }
 
   return (
@@ -395,6 +435,72 @@ function TerminalPane() {
               </div>
             </button>
           ))}
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold">Shell</h2>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium">Path</label>
+          <input
+            type="text"
+            value={shellPath}
+            onChange={(e) => handleShellPathChange(e.target.value)}
+            placeholder="default ($SHELL)"
+            spellCheck={false}
+            className="w-full rounded-md px-3 py-2 text-sm font-mono"
+            style={{
+              background: "transparent",
+              border: "1px solid color-mix(in srgb, var(--foreground) 15%, transparent)",
+              color: "var(--foreground)",
+            }}
+          />
+          <p className="text-xs text-muted-foreground">
+            Absolute path to the shell binary. Leave empty to use the system default.
+          </p>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium">Arguments</label>
+          <input
+            type="text"
+            value={shellArgs}
+            onChange={(e) => handleShellArgsChange(e.target.value)}
+            placeholder="--login"
+            spellCheck={false}
+            className="w-full rounded-md px-3 py-2 text-sm font-mono"
+            style={{
+              background: "transparent",
+              border: "1px solid color-mix(in srgb, var(--foreground) 15%, transparent)",
+              color: "var(--foreground)",
+            }}
+          />
+          <p className="text-xs text-muted-foreground">
+            Space-separated arguments passed to the shell.
+          </p>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium">Environment Variables</label>
+          <textarea
+            value={shellEnv}
+            onChange={(e) => handleShellEnvChange(e.target.value)}
+            placeholder={"STARSHIP_CONFIG=/path/to/config.toml\nEDITOR=vim"}
+            spellCheck={false}
+            rows={4}
+            className="w-full rounded-md px-3 py-2 text-sm font-mono resize-y"
+            style={{
+              background: "transparent",
+              border: "1px solid color-mix(in srgb, var(--foreground) 15%, transparent)",
+              color: "var(--foreground)",
+            }}
+          />
+          <p className="text-xs text-muted-foreground">
+            One per line, KEY=VALUE format. Merged with system environment.
+          </p>
         </div>
       </div>
     </div>
